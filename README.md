@@ -256,7 +256,7 @@ Common tasks have `make` shortcuts. Run `make` on its own to list them all:
 make app-fake     # run the app with pretend devices
 make test         # every test, no hardware needed (≈110 tests)
 make test-hw      # the tests that talk to real cameras and mics
-make check        # what CI runs: format check, lint, all tests
+make check        # format check, lint and all tests (CI runs the tests on a Mac)
 make bundle       # build Tinybooth.app and a .dmg
 make install-app  # …and copy Tinybooth.app into /Applications
 ```

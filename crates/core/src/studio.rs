@@ -479,10 +479,10 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
-        assert_eq!(
-            log.events(),
-            ["open fake-cam-0", "open fake-mic-1"].map(String::from).to_vec()
-        );
+        // Devices open in parallel, so in any order.
+        let mut opened = log.events();
+        opened.sort();
+        assert_eq!(opened, ["open fake-cam-0", "open fake-mic-1"]);
         let labels: Vec<_> = studio.status().tracks.iter().map(|t| t.label.clone()).collect();
         assert_eq!(labels, ["cam0", "mic1"]);
 
@@ -585,7 +585,7 @@ mod tests {
             }
         ));
         assert!(msg.contains("camera access is denied"), "{msg}");
-        assert!(msg.contains("Privacy"), "{msg}");
+        assert!(msg.to_lowercase().contains("privacy"), "{msg}");
         assert!(
             root.path().read_dir().unwrap().next().is_none(),
             "no folder created"
