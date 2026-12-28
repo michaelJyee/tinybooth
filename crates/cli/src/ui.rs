@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use tinybooth_core::manifest::TrackEntry;
-use tinybooth_core::{DeviceInfo, DeviceKind, Permission, SessionReport};
+use tinybooth_core::{DeviceInfo, DeviceKind, HealthLevel, Permission, SessionReport, TrackStatus};
 
 /// Minimal ANSI styling, disabled when output isn't a terminal or `NO_COLOR`
 /// is set (<https://no-color.org>).
@@ -34,6 +34,22 @@ impl Style {
     }
     pub fn green(self, t: &str) -> String {
         self.wrap("32", t)
+    }
+    pub fn yellow(self, t: &str) -> String {
+        self.wrap("33", t)
+    }
+}
+
+/// A coloured dot for a health level: green, yellow, red (grey = unknown).
+/// Without colour, problems are spelled out so they're still visible.
+pub fn health_dot(level: HealthLevel, style: Style) -> String {
+    match (level, style.color) {
+        (HealthLevel::Good, _) => style.green("●"),
+        (HealthLevel::Struggling, true) => style.yellow("●"),
+        (HealthLevel::Dropping, true) => style.red("●"),
+        (HealthLevel::Unknown, _) => style.dim("○"),
+        (HealthLevel::Struggling, false) => "● slow".into(),
+        (HealthLevel::Dropping, false) => "● DROPPING".into(),
     }
 }
 
@@ -100,11 +116,15 @@ pub fn recording_header(dir: &Path, devices: &[DeviceInfo], until: Option<&str>,
     out
 }
 
-/// The live status line: `00:00:12  mic0 ▮▮▮▯▯▯  mic1 ▮▯▯▯▯▯`.
-pub fn status_line(elapsed_ms: u64, meters: &[(String, f32)], style: Style) -> String {
+/// The live status line: `● 00:00:12  cam0 ●  mic0 ● ▮▮▮▯▯▯▯▯`, with a
+/// health dot per track and a level meter per microphone.
+pub fn status_line(elapsed_ms: u64, tracks: &[TrackStatus], style: Style) -> String {
     let mut line = format!("{} {}", style.red("●"), clock(elapsed_ms));
-    for (label, level) in meters {
-        line.push_str(&format!("  {label} {}", meter(*level, 8)));
+    for t in tracks {
+        line.push_str(&format!("  {} {}", t.label, health_dot(t.health.level, style)));
+        if let Some(level) = t.meter {
+            line.push_str(&format!(" {}", meter(level, 8)));
+        }
     }
     line
 }
@@ -117,13 +137,24 @@ fn track_line(t: &TrackEntry, file_width: usize, style: Style) -> String {
                 .map(|ms| format!("starts +{ms:.0} ms"))
                 .unwrap_or_default();
             let note = t.note.as_deref().unwrap_or("");
-            format!(
-                "  {} {:<file_width$}  {}  {}\n",
+            let mut line = format!(
+                "  {} {:<file_width$}  {}  {}",
                 style.green("✓"),
                 t.file,
                 style.dim(note),
                 style.dim(&offset)
-            )
+            );
+            if t.dropouts > 0 {
+                let plural = if t.dropouts == 1 { "" } else { "s" };
+                line.push_str(&format!(
+                    "  {}",
+                    style.yellow(&format!(
+                        "⚠ {} dropout{plural}, {:.0} ms lost",
+                        t.dropouts, t.lost_ms
+                    ))
+                ));
+            }
+            line + "\n"
         }
         Some(err) => format!(
             "  {} {:<file_width$}  {}\n",
@@ -225,9 +256,31 @@ mod tests {
     }
 
     #[test]
-    fn status_line_shows_time_and_meters() {
-        let line = status_line(5_000, &[("mic0".into(), 0.5), ("mic1".into(), 0.0)], Style::PLAIN);
-        assert_eq!(line, "● 00:00:05  mic0 ▮▮▮▮▯▯▯▯  mic1 ▯▯▯▯▯▯▯▯");
+    fn status_line_shows_time_health_and_meters() {
+        let track = |label: &str, kind, meter, level| TrackStatus {
+            id: label.into(),
+            label: label.into(),
+            kind,
+            name: label.into(),
+            meter,
+            health: tinybooth_core::Health {
+                level,
+                ..Default::default()
+            },
+            preview_seq: None,
+        };
+        let tracks = [
+            track("cam0", DeviceKind::Camera, None, HealthLevel::Good),
+            track("mic0", DeviceKind::Microphone, Some(0.5), HealthLevel::Struggling),
+            track("mic1", DeviceKind::Microphone, Some(0.0), HealthLevel::Dropping),
+        ];
+        let line = status_line(5_000, &tracks, Style::PLAIN);
+        assert_eq!(
+            line,
+            "● 00:00:05  cam0 ●  mic0 ● slow ▮▮▮▮▯▯▯▯  mic1 ● DROPPING ▯▯▯▯▯▯▯▯"
+        );
+        let colored = status_line(5_000, &tracks, Style { color: true });
+        assert!(colored.contains("\x1b[33m●"), "yellow dot");
     }
 
     #[test]
@@ -240,6 +293,8 @@ mod tests {
             file: file.into(),
             start_offset_ms: offset,
             end_offset_ms: None,
+            dropouts: if label == "cam1" { 2 } else { 0 },
+            lost_ms: if label == "cam1" { 133.4 } else { 0.0 },
             note: Some("1920x1080 · H.264".into()),
             error: error.map(String::from),
         };
@@ -264,6 +319,14 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("✗ cam2-c.mov  unplugged"), "{text}");
+        assert!(
+            text.contains("starts +52 ms  ⚠ 2 dropouts, 133 ms lost\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("starts +12 ms\n"),
+            "no warning on clean tracks: {text}"
+        );
         assert!(text.contains("within 40 ms"), "{text}");
         assert!(text.ends_with("Saved to /tmp/session\n"));
     }

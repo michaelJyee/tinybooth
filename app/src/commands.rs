@@ -5,6 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
+use base64::Engine;
 use serde::Serialize;
 use tinybooth_core::manifest::TrackEntry;
 use tinybooth_core::studio::default_output_root;
@@ -71,6 +72,27 @@ pub fn expand_home(path: &str) -> PathBuf {
     }
 }
 
+/// Switch on exactly these devices (opening cameras for preview and health,
+/// closing the rest). Returns one message per device that couldn't be opened.
+pub fn select_devices(studio: &Studio, ids: &[String]) -> CmdResult<Vec<String>> {
+    // Devices unplugged since the list was shown are simply skipped.
+    let devices: Vec<DeviceInfo> = studio
+        .devices()
+        .map_err(err)?
+        .into_iter()
+        .filter(|d| ids.contains(&d.id))
+        .collect();
+    let problems = studio.select(&devices).map_err(err)?;
+    Ok(problems.iter().map(err).collect())
+}
+
+/// The newest preview of a camera as a `data:` URL for an `<img>`, or `None`.
+pub fn preview(studio: &Studio, id: &str) -> Option<String> {
+    let preview = studio.preview(id)?;
+    let encoded = base64::engine::general_purpose::STANDARD.encode(preview.jpeg.as_slice());
+    Some(format!("data:image/jpeg;base64,{encoded}"))
+}
+
 pub fn start_recording(studio: &Studio, ids: &[String], folder: &str) -> CmdResult<String> {
     let devices = studio.resolve_ids(ids).map_err(err)?;
     let root = if folder.trim().is_empty() {
@@ -119,7 +141,7 @@ mod tests {
     use tinybooth_core::fake::FakeBackend;
 
     fn studio() -> Studio {
-        Studio::new(Box::new(FakeBackend::demo()))
+        Studio::new(Box::new(FakeBackend::demo())).with_previews(true)
     }
 
     #[test]
@@ -146,6 +168,30 @@ mod tests {
         assert_eq!(report.tracks.len(), 2);
         assert!(report.problems.is_empty());
         assert!(Path::new(&dir).join("session.json").exists());
+    }
+
+    #[test]
+    fn selecting_opens_devices_with_previews_and_health() {
+        let studio = studio();
+        let ids = vec![
+            "fake-cam-1".to_string(),
+            "fake-mic-0".to_string(),
+            "unplugged".to_string(),
+        ];
+        assert!(select_devices(&studio, &ids).unwrap().is_empty());
+        let status = serde_json::to_value(studio.status()).unwrap();
+        let tracks = status["tracks"].as_array().unwrap();
+        assert_eq!(tracks.len(), 2);
+        assert_eq!(tracks[0]["health"]["level"], "good");
+        assert!(tracks[0]["preview_seq"].is_u64());
+        assert!(tracks[1]["meter"].is_number());
+
+        let url = preview(&studio, "fake-cam-1").unwrap();
+        assert!(url.starts_with("data:image/jpeg;base64,/9j/"), "JPEG magic bytes");
+        assert!(preview(&studio, "fake-mic-0").is_none());
+
+        select_devices(&studio, &[]).unwrap();
+        assert!(studio.status().tracks.is_empty());
     }
 
     #[test]
@@ -188,7 +234,12 @@ mod tests {
             serde_json::from_str(include_str!("../capabilities/default.json")).unwrap();
         let perms = caps["permissions"].as_array().unwrap();
         assert!(perms.iter().any(|p| p == "core:window:allow-start-dragging"));
-        assert!(include_str!("../ui/index.html").matches("data-tauri-drag-region").count() >= 3);
+        assert!(
+            include_str!("../ui/index.html")
+                .matches("data-tauri-drag-region")
+                .count()
+                >= 3
+        );
     }
 
     #[test]

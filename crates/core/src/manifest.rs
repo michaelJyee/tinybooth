@@ -59,11 +59,25 @@ pub struct TrackEntry {
     pub start_offset_ms: Option<f64>,
     /// When the track stopped, relative to session start.
     pub end_offset_ms: Option<f64>,
+    /// How many times data went missing during the recording (0 = clean).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub dropouts: u64,
+    /// Total media lost in those dropouts, in milliseconds.
+    #[serde(default, skip_serializing_if = "is_zero_f64")]
+    pub lost_ms: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
     /// Set if this track failed; the other tracks are still fine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
+fn is_zero_f64(n: &f64) -> bool {
+    *n == 0.0
 }
 
 impl SessionManifest {
@@ -87,6 +101,11 @@ impl SessionManifest {
     /// Tracks that recorded successfully.
     pub fn ok_tracks(&self) -> impl Iterator<Item = &TrackEntry> {
         self.tracks.iter().filter(|t| t.error.is_none())
+    }
+
+    /// Total dropouts across all tracks.
+    pub fn total_dropouts(&self) -> u64 {
+        self.tracks.iter().map(|t| t.dropouts).sum()
     }
 
     /// Largest difference between track start offsets, in milliseconds —
@@ -118,6 +137,8 @@ mod tests {
                     file: "cam0-cam.mov".into(),
                     start_offset_ms: Some(120.0),
                     end_offset_ms: Some(1490.0),
+                    dropouts: 2,
+                    lost_ms: 66.7,
                     note: None,
                     error: None,
                 },
@@ -129,6 +150,8 @@ mod tests {
                     file: "mic0-mic.wav".into(),
                     start_offset_ms: Some(20.5),
                     end_offset_ms: Some(1495.0),
+                    dropouts: 0,
+                    lost_ms: 0.0,
                     note: Some("48 kHz, 1 ch".into()),
                     error: None,
                 },
@@ -140,6 +163,8 @@ mod tests {
                     file: "mic1-broken.wav".into(),
                     start_offset_ms: Some(0.0),
                     end_offset_ms: None,
+                    dropouts: 0,
+                    lost_ms: 0.0,
                     note: None,
                     error: Some("unplugged".into()),
                 },
@@ -170,12 +195,36 @@ mod tests {
             "only the failed track has an error"
         );
         assert_eq!(json.matches("\"note\"").count(), 1);
+        assert_eq!(
+            json.matches("\"dropouts\"").count(),
+            1,
+            "only tracks with dropouts list them"
+        );
+        assert!(json.contains("\"lost_ms\": 66.7"));
     }
 
     #[test]
     fn spread_ignores_failed_tracks() {
         assert_eq!(sample().start_spread_ms(), Some(120.0 - 20.5));
         assert_eq!(sample().ok_tracks().count(), 2);
+    }
+
+    #[test]
+    fn old_manifests_without_dropout_fields_still_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut json: serde_json::Value = serde_json::to_value(sample()).unwrap();
+        for t in json["tracks"].as_array_mut().unwrap() {
+            t.as_object_mut().unwrap().remove("dropouts");
+            t.as_object_mut().unwrap().remove("lost_ms");
+        }
+        std::fs::write(dir.path().join(FILE_NAME), json.to_string()).unwrap();
+        let m = SessionManifest::read(dir.path()).unwrap();
+        assert_eq!(m.total_dropouts(), 0);
+    }
+
+    #[test]
+    fn totals_dropouts() {
+        assert_eq!(sample().total_dropouts(), 2);
     }
 
     #[test]

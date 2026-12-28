@@ -60,8 +60,8 @@ impl RecState {
         self.changed.notify_all();
     }
 
-    #[cfg(test)]
-    pub fn snapshot(&self) -> Events {
+    /// The events so far, without waiting.
+    pub fn peek(&self) -> Events {
         self.events.lock().unwrap().clone()
     }
 
@@ -122,7 +122,7 @@ mod tests {
         state.mark_started();
         state.mark_finished(None);
         state.mark_finished(Some("late".into()));
-        let e = state.snapshot();
+        let e = state.peek();
         assert_eq!(e.started, Some(Duration::from_secs(1)));
         assert_eq!(e.finished, Some(None));
     }

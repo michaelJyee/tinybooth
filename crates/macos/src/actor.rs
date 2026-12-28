@@ -1,45 +1,67 @@
-//! The "actor" pattern: one thread owns the Apple objects for one recorder.
+//! The "actor" pattern: one thread owns the Apple objects for one device.
 //!
 //! ```text
-//!   session thread                     actor thread (owns AVCaptureSession…)
-//!   ──────────────                     ───────────────────────────────────
-//!   open()  ── spawn ───────────────►  make()  (create camera/screen objects)
-//!           ◄── Ok / Err ────────────
-//!   start() ── Cmd::Start ──────────►  capture.start()
-//!           ◄── Ok / Err ────────────
-//!   stop()  ── Cmd::Stop ───────────►  capture.stop()   (waits for the file)
-//!           ◄── TrackStats ──────────
-//!   drop    ── channel closed ──────►  stop if needed, release, exit
+//!   caller                               actor thread (owns AVCaptureSession…)
+//!   ──────                               ───────────────────────────────────
+//!   open()   ── spawn ─────────────────► make()  (open the camera / screen)
+//!            ◄── Ok / Err ──────────────
+//!   start_recording(path) ─ Cmd::Start ► capture.start_recording(path)
+//!            ◄── Ok / Err ──────────────
+//!                                        capture.tick() every 250 ms
+//!                                        (updates the health meter)
+//!   stop_recording() ── Cmd::Stop ─────► capture.stop_recording() (waits for the file)
+//!            ◄── TrackStats ────────────
+//!   drop     ── channel closed ────────► stop if needed, release, exit
 //! ```
+//!
+//! Health and preview images don't go through the actor: the capture code
+//! writes them into a [`HealthMeter`] / [`PreviewSlot`], which are safe to read
+//! from any thread at any time.
 
-use std::sync::mpsc::{self, Sender};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 use objc2::rc::autoreleasepool;
-use tinybooth_core::{DeviceInfo, Error, Recorder, Result, TrackStats};
+use tinybooth_core::{
+    DeviceInfo, Error, Health, HealthMeter, Preview, PreviewSlot, Result, Source, TrackStats,
+};
+
+/// How often [`Capture::tick`] runs.
+const TICK: Duration = Duration::from_millis(250);
 
 /// What runs on the actor thread. Doesn't need to be `Send`: it is created on
 /// that thread and never leaves it.
 pub trait Capture {
-    fn start(&mut self) -> Result<()>;
-    fn stop(&mut self) -> Result<TrackStats>;
+    fn start_recording(&mut self, path: &Path) -> Result<()>;
+    fn stop_recording(&mut self) -> Result<TrackStats>;
+    /// Called regularly; a chance to update health from the Apple objects.
+    fn tick(&mut self) {}
 }
 
 enum Cmd {
-    Start(Sender<Result<()>>),
+    Start(PathBuf, Sender<Result<()>>),
     Stop(Sender<Result<TrackStats>>),
 }
 
-/// A [`Recorder`] that forwards to a [`Capture`] living on its own thread.
-pub struct ActorRecorder {
+/// A [`Source`] that forwards to a [`Capture`] living on its own thread.
+pub struct ActorSource {
     device: DeviceInfo,
     tx: Option<Sender<Cmd>>,
     handle: Option<JoinHandle<()>>,
-    running: bool,
+    recording: bool,
+    health: HealthMeter,
+    preview: PreviewSlot,
 }
 
 /// Spawn the actor thread and build the capture there with `make`.
-pub fn spawn<C, F>(device: &DeviceInfo, make: F) -> Result<ActorRecorder>
+pub fn spawn<C, F>(
+    device: &DeviceInfo,
+    health: HealthMeter,
+    preview: PreviewSlot,
+    make: F,
+) -> Result<ActorSource>
 where
     C: Capture + 'static,
     F: FnOnce() -> Result<C> + Send + 'static,
@@ -59,35 +81,46 @@ where
                     return;
                 }
             };
-            let mut running = false;
-            for cmd in rx {
+            let mut recording = false;
+            loop {
+                let cmd = match rx.recv_timeout(TICK) {
+                    Ok(cmd) => cmd,
+                    Err(RecvTimeoutError::Timeout) => {
+                        autoreleasepool(|_| capture.tick());
+                        continue;
+                    }
+                    Err(RecvTimeoutError::Disconnected) => break,
+                };
                 autoreleasepool(|_| match cmd {
-                    Cmd::Start(reply) => {
-                        let r = capture.start();
-                        running = r.is_ok();
+                    Cmd::Start(path, reply) => {
+                        let r = capture.start_recording(&path);
+                        recording = r.is_ok();
                         let _ = reply.send(r);
                     }
                     Cmd::Stop(reply) => {
-                        running = false;
-                        let _ = reply.send(capture.stop());
+                        recording = false;
+                        let _ = reply.send(capture.stop_recording());
                     }
                 });
             }
-            // The recorder was dropped while still running: finish the file.
-            if running {
+            // The source was dropped while still recording: finish the file.
+            if recording {
                 autoreleasepool(|_| {
-                    let _ = capture.stop();
+                    let _ = capture.stop_recording();
                 });
             }
+            // `capture` is dropped here, on its own thread, closing the device.
         })
         .map_err(|e| Error::device(device, format!("cannot start thread: {e}")))?;
 
     match ready_rx.recv() {
-        Ok(Ok(())) => Ok(ActorRecorder {
+        Ok(Ok(())) => Ok(ActorSource {
             device: device.clone(),
             tx: Some(tx),
             handle: Some(handle),
-            running: false,
+            recording: false,
+            health,
+            preview,
         }),
         Ok(Err(e)) => {
             let _ = handle.join();
@@ -100,7 +133,7 @@ where
     }
 }
 
-impl ActorRecorder {
+impl ActorSource {
     fn ask<T>(&self, make: impl FnOnce(Sender<Result<T>>) -> Cmd) -> Result<T> {
         let (reply_tx, reply_rx) = mpsc::channel();
         self.tx
@@ -113,23 +146,43 @@ impl ActorRecorder {
     }
 }
 
-impl Recorder for ActorRecorder {
-    fn start(&mut self) -> Result<()> {
-        self.ask(Cmd::Start)?;
-        self.running = true;
+impl Source for ActorSource {
+    fn start_recording(&mut self, path: &Path) -> Result<()> {
+        if self.recording {
+            return Err(Error::device(&self.device, "already recording"));
+        }
+        let path = path.to_path_buf();
+        self.ask(|reply| Cmd::Start(path, reply))?;
+        self.recording = true;
         Ok(())
     }
 
-    fn stop(&mut self) -> Result<TrackStats> {
-        if !self.running {
+    fn stop_recording(&mut self) -> Result<TrackStats> {
+        if !self.recording {
             return Ok(TrackStats::default());
         }
-        self.running = false;
+        self.recording = false;
         self.ask(Cmd::Stop)
+    }
+
+    fn health(&self) -> Health {
+        self.health.snapshot()
+    }
+
+    fn preview(&self) -> Option<Preview> {
+        self.preview.latest()
+    }
+
+    fn preview_seq(&self) -> Option<u64> {
+        self.preview.seq()
+    }
+
+    fn set_previews(&self, on: bool) {
+        self.preview.set_enabled(on);
     }
 }
 
-impl Drop for ActorRecorder {
+impl Drop for ActorSource {
     fn drop(&mut self) {
         // Closing the channel tells the thread to wrap up; then wait for it
         // so the file is complete before the program moves on.
@@ -144,53 +197,100 @@ impl Drop for ActorRecorder {
 mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
-    use tinybooth_core::DeviceKind;
+    use tinybooth_core::{DeviceKind, MonotonicClock};
 
-    struct Probe(Arc<Mutex<Vec<&'static str>>>, std::thread::ThreadId);
+    struct Probe(Arc<Mutex<Vec<String>>>, std::thread::ThreadId);
 
     impl Capture for Probe {
-        fn start(&mut self) -> Result<()> {
+        fn start_recording(&mut self, path: &Path) -> Result<()> {
             assert_eq!(std::thread::current().id(), self.1, "always on the actor thread");
-            self.0.lock().unwrap().push("start");
+            self.0.lock().unwrap().push(format!("start {}", path.display()));
             Ok(())
         }
-        fn stop(&mut self) -> Result<TrackStats> {
-            self.0.lock().unwrap().push("stop");
+        fn stop_recording(&mut self) -> Result<TrackStats> {
+            self.0.lock().unwrap().push("stop".into());
             Ok(TrackStats::default())
+        }
+        fn tick(&mut self) {
+            let mut log = self.0.lock().unwrap();
+            if log.last().map(String::as_str) != Some("tick") {
+                log.push("tick".into());
+            }
         }
     }
 
-    fn device() -> DeviceInfo {
-        DeviceInfo::new("x", DeviceKind::Camera, "Test")
+    impl Drop for Probe {
+        fn drop(&mut self) {
+            self.0.lock().unwrap().push("close".into());
+        }
+    }
+
+    fn open(log: &Arc<Mutex<Vec<String>>>) -> ActorSource {
+        let l = log.clone();
+        let device = DeviceInfo::new("x", DeviceKind::Camera, "Test");
+        let health = HealthMeter::new(MonotonicClock::shared());
+        spawn(&device, health, PreviewSlot::new(), move || {
+            Ok(Probe(l, std::thread::current().id()))
+        })
+        .unwrap()
+    }
+
+    fn events(log: &Arc<Mutex<Vec<String>>>) -> Vec<String> {
+        log.lock()
+            .unwrap()
+            .iter()
+            .filter(|e| *e != "tick")
+            .cloned()
+            .collect()
     }
 
     #[test]
-    fn forwards_commands_to_the_owning_thread() {
+    fn records_several_times_then_closes_on_drop() {
         let log = Arc::new(Mutex::new(vec![]));
-        let l = log.clone();
-        let mut rec = spawn(&device(), move || Ok(Probe(l, std::thread::current().id()))).unwrap();
-        rec.start().unwrap();
-        rec.stop().unwrap();
-        rec.stop().unwrap(); // second stop is a no-op
-        drop(rec);
-        assert_eq!(*log.lock().unwrap(), ["start", "stop"]);
+        let mut src = open(&log);
+        src.start_recording(Path::new("a.mov")).unwrap();
+        src.stop_recording().unwrap();
+        src.stop_recording().unwrap(); // second stop is a no-op
+        src.start_recording(Path::new("b.mov")).unwrap();
+        src.stop_recording().unwrap();
+        drop(src);
+        assert_eq!(
+            events(&log),
+            ["start a.mov", "stop", "start b.mov", "stop", "close"]
+        );
     }
 
     #[test]
-    fn dropping_while_running_still_stops() {
+    fn dropping_while_recording_still_stops() {
         let log = Arc::new(Mutex::new(vec![]));
-        let l = log.clone();
-        let mut rec = spawn(&device(), move || Ok(Probe(l, std::thread::current().id()))).unwrap();
-        rec.start().unwrap();
-        drop(rec);
-        assert_eq!(*log.lock().unwrap(), ["start", "stop"]);
+        let mut src = open(&log);
+        src.start_recording(Path::new("a.mov")).unwrap();
+        assert!(
+            src.start_recording(Path::new("b.mov")).is_err(),
+            "already recording"
+        );
+        drop(src);
+        assert_eq!(events(&log), ["start a.mov", "stop", "close"]);
+    }
+
+    #[test]
+    fn ticks_while_idle() {
+        let log = Arc::new(Mutex::new(vec![]));
+        let src = open(&log);
+        std::thread::sleep(TICK * 2);
+        drop(src);
+        assert!(log.lock().unwrap().contains(&"tick".to_string()));
     }
 
     #[test]
     fn open_errors_are_returned() {
-        let err = spawn::<Probe, _>(&device(), || Err(Error::Backend("camera busy".into())))
-            .err()
-            .unwrap();
+        let device = DeviceInfo::new("x", DeviceKind::Camera, "Test");
+        let health = HealthMeter::new(MonotonicClock::shared());
+        let err = spawn::<Probe, _>(&device, health, PreviewSlot::new(), || {
+            Err(Error::Backend("camera busy".into()))
+        })
+        .err()
+        .unwrap();
         assert_eq!(err.to_string(), "camera busy");
     }
 }

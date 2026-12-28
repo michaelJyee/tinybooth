@@ -1819,6 +1819,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "jpeg-encoder"
+version = "0.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a0370574b86f7eca156b9f298392b5e69a23f8c86f3f865add60bbc2e79467a6"
+
+[[package]]
 name = "js-sys"
 version = "0.3.108"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2340,10 +2346,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d425caf1df73233f29fd8a5c3e5edbc30d2d4307870f802d18f00d83dc5141a6"
 dependencies = [
  "bitflags 2.13.2",
+ "block2",
  "objc2",
  "objc2-core-foundation",
  "objc2-core-graphics",
  "objc2-io-surface",
+ "objc2-metal",
 ]
 
 [[package]]
@@ -3934,6 +3942,7 @@ dependencies = [
 name = "tinybooth-app"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "serde",
  "serde_json",
  "tauri",
@@ -3975,6 +3984,7 @@ name = "tinybooth-core"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "jpeg-encoder",
  "serde",
  "serde_json",
  "tempfile",
@@ -3986,10 +3996,12 @@ name = "tinybooth-macos"
 version = "0.1.0"
 dependencies = [
  "block2",
+ "dispatch2",
  "objc2",
  "objc2-av-foundation",
  "objc2-core-graphics",
  "objc2-core-media",
+ "objc2-core-video",
  "objc2-foundation",
  "objc2-screen-capture-kit",
  "tempfile",

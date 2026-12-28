@@ -1,20 +1,22 @@
-//! A recording session: many recorders started and stopped together.
+//! A recording session: many sources recorded together, each to its own file.
 //!
 //! The lifecycle is:
 //!
-//! 1. **Create** a fresh folder named after the current time.
-//! 2. **Open** every recorder (slow work such as opening a camera happens here).
-//! 3. **Read the clock** once: this is the session's time zero.
-//! 4. **Start** every recorder *in parallel* so they begin as close together
-//!    as possible.
-//! 5. ... recording ...
-//! 6. **Stop** every recorder in parallel, then write `session.json`.
+//! 1. **Open** every device ([`open_all`]). The app does this as soon as you
+//!    switch a device on, so its preview and health are live; the CLI does it
+//!    right before recording. Opening is the slow part (cameras take ~1 s).
+//! 2. **Begin** ([`begin`]): create a fresh folder named after the current
+//!    time, read the clock once (time zero), and start every source writing
+//!    its file *in parallel* so they begin as close together as possible.
+//! 3. ... recording ...
+//! 4. **Finish** ([`ActiveSession::finish`]): stop every source in parallel,
+//!    then write `session.json`. The devices stay open, so the app can hand
+//!    them back for previews ([`ActiveSession::into_sources`]).
 //!
-//! If anything fails during 2–4, everything already running is stopped and
-//! the (still empty) folder is deleted, so a failed start leaves no mess.
-//! If an [`ActiveSession`] is dropped without calling [`ActiveSession::stop`]
-//! (e.g. the program panics), its recorders are still stopped so the media
-//! files get finalized.
+//! If anything fails while beginning, everything already writing is stopped
+//! and the (still empty) folder is deleted, so a failed start leaves no mess.
+//! If an [`ActiveSession`] is dropped without finishing (e.g. the program
+//! panics), its sources are still stopped so the media files get finalized.
 
 use std::path::{Path, PathBuf};
 use std::thread;
@@ -22,23 +24,35 @@ use std::time::Duration;
 
 use chrono::{DateTime, Local};
 
-use crate::backend::{Backend, RecordContext, Recorder, TrackStats};
+use crate::backend::{Backend, RecordContext, Source, TrackStats};
 use crate::clock::SharedClock;
 use crate::device::DeviceInfo;
 use crate::error::{Error, Result};
 use crate::manifest::{FORMAT_VERSION, SessionManifest, TrackEntry};
 use crate::naming;
 
+/// An open device, ready to record.
+pub type Opened = (DeviceInfo, Box<dyn Source>);
+
 /// One device being recorded to one file.
 pub struct Track {
     pub device: DeviceInfo,
     /// File name inside the session folder.
     pub file: String,
-    recorder: Box<dyn Recorder>,
+    source: Box<dyn Source>,
+    /// Dropouts and lost time before this recording began.
+    losses_at_start: (u64, f64),
 }
 
-/// A session that is currently recording. Call [`ActiveSession::stop`] to
-/// finish it.
+impl Track {
+    /// The open device behind this track (for levels, health, previews).
+    pub fn source(&self) -> &dyn Source {
+        self.source.as_ref()
+    }
+}
+
+/// A session that is currently recording. Call [`ActiveSession::stop`] or
+/// [`ActiveSession::finish`] to end it.
 pub struct ActiveSession {
     dir: PathBuf,
     started_wall: DateTime<Local>,
@@ -66,7 +80,37 @@ impl SessionReport {
     }
 }
 
-/// Start recording `devices` into a new folder under `root`.
+/// Open several devices. If one fails, the ones already opened are closed
+/// again and the error is returned.
+pub fn open_all(backend: &dyn Backend, devices: &[DeviceInfo], ctx: &RecordContext) -> Result<Vec<Opened>> {
+    let results = open_each(backend, devices, ctx);
+    let mut opened = Vec::with_capacity(results.len());
+    for result in results {
+        // Returning early drops `opened`, which closes those devices.
+        opened.push(result?);
+    }
+    Ok(opened)
+}
+
+/// Open several devices in parallel, returning each result separately.
+pub fn open_each(backend: &dyn Backend, devices: &[DeviceInfo], ctx: &RecordContext) -> Vec<Result<Opened>> {
+    thread::scope(|s| {
+        let handles: Vec<_> = devices
+            .iter()
+            .map(|d| s.spawn(move || backend.open(d, ctx).map(|source| (d.clone(), source))))
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| {
+                h.join()
+                    .unwrap_or_else(|_| Err(Error::Backend("opening a device crashed".into())))
+            })
+            .collect()
+    })
+}
+
+/// Open `devices` and record them into a new folder under `root`.
+/// (The CLI's path: no previews, devices open only while recording.)
 pub fn start(
     backend: &dyn Backend,
     devices: &[DeviceInfo],
@@ -76,65 +120,58 @@ pub fn start(
     if devices.is_empty() {
         return Err(Error::NothingSelected);
     }
-    let started_wall = Local::now();
-    let dir = naming::create_unique_dir(root, &naming::session_dir_name(&started_wall))?;
-
-    match open_and_start(backend, devices, &dir, &clock) {
-        Ok((tracks, started_at)) => Ok(ActiveSession {
-            dir,
-            started_wall,
-            started_at,
-            clock,
-            tracks,
-            finished: false,
-        }),
-        Err(e) => {
-            // Nothing useful was recorded; don't leave an empty folder behind.
-            let _ = std::fs::remove_dir_all(&dir);
-            Err(e)
-        }
-    }
+    let sources = open_all(backend, devices, &RecordContext::new(clock.clone()))?;
+    begin(sources, root, clock).map_err(|(e, _sources)| e)
 }
 
-fn open_and_start(
-    backend: &dyn Backend,
-    devices: &[DeviceInfo],
-    dir: &Path,
-    clock: &SharedClock,
-) -> Result<(Vec<Track>, Duration)> {
-    let ctx = RecordContext {
-        clock: clock.clone(),
-        session_dir: dir.to_path_buf(),
+/// Start recording already-open sources into a new folder under `root`.
+///
+/// On failure the sources are handed back (still open) with the error.
+pub fn begin(
+    sources: Vec<Opened>,
+    root: &Path,
+    clock: SharedClock,
+) -> std::result::Result<ActiveSession, (Error, Vec<Opened>)> {
+    if sources.is_empty() {
+        return Err((Error::NothingSelected, sources));
+    }
+    let started_wall = Local::now();
+    let dir = match naming::create_unique_dir(root, &naming::session_dir_name(&started_wall)) {
+        Ok(dir) => dir,
+        Err(e) => return Err((e, sources)),
     };
 
-    // 2. Open everything first. On error, `tracks` is dropped, which drops
-    //    (and thereby releases) every recorder opened so far.
-    let mut tracks = Vec::with_capacity(devices.len());
-    for device in devices {
-        let file = naming::track_file_name(device);
-        let recorder = backend.open(device, &dir.join(&file), &ctx)?;
-        tracks.push(Track {
-            device: device.clone(),
-            file,
-            recorder,
-        });
-    }
+    let mut tracks: Vec<Track> = sources
+        .into_iter()
+        .map(|(device, source)| {
+            let health = source.health();
+            Track {
+                file: naming::track_file_name(&device),
+                device,
+                source,
+                losses_at_start: (health.dropouts, health.lost_ms),
+            }
+        })
+        .collect();
 
-    // 3. Time zero.
+    // Time zero.
     let started_at = clock.now();
 
-    // 4. Start in parallel. `thread::scope` lets the threads borrow `tracks`
-    //    and guarantees they have all finished when the block ends.
+    // Start in parallel. `thread::scope` lets the threads borrow `tracks` and
+    // guarantees they have all finished when the block ends.
     let results: Vec<Result<()>> = thread::scope(|s| {
         let handles: Vec<_> = tracks
             .iter_mut()
-            .map(|t| s.spawn(move || t.recorder.start()))
+            .map(|t| {
+                let path = dir.join(&t.file);
+                s.spawn(move || t.source.start_recording(&path))
+            })
             .collect();
         handles.into_iter().map(join_result).collect()
     });
 
     if let Some(first_error) = results.iter().position(|r| r.is_err()) {
-        // Stop the ones that did start, then report the first failure.
+        // Stop the ones that did start, tidy up, and hand the sources back.
         let started: Vec<&mut Track> = tracks
             .iter_mut()
             .zip(&results)
@@ -142,25 +179,35 @@ fn open_and_start(
             .map(|(t, _)| t)
             .collect();
         stop_all(started);
+        let _ = std::fs::remove_dir_all(&dir);
         let mut results = results;
-        return Err(results.swap_remove(first_error).unwrap_err());
+        let error = results.swap_remove(first_error).unwrap_err();
+        return Err((error, tracks.into_iter().map(|t| (t.device, t.source)).collect()));
     }
-    Ok((tracks, started_at))
+
+    Ok(ActiveSession {
+        dir,
+        started_wall,
+        started_at,
+        clock,
+        tracks,
+        finished: false,
+    })
 }
 
-/// Unwrap a thread's result, turning a panic inside a recorder into an error.
+/// Unwrap a thread's result, turning a panic inside a source into an error.
 fn join_result<T>(handle: thread::ScopedJoinHandle<'_, Result<T>>) -> Result<T> {
     handle
         .join()
         .unwrap_or_else(|_| Err(Error::Backend("a recorder crashed".into())))
 }
 
-/// Stop recorders in parallel; one failing doesn't prevent the others.
+/// Stop sources in parallel; one failing doesn't prevent the others.
 fn stop_all(tracks: Vec<&mut Track>) -> Vec<Result<TrackStats>> {
     thread::scope(|s| {
         let handles: Vec<_> = tracks
             .into_iter()
-            .map(|t| s.spawn(move || t.recorder.stop()))
+            .map(|t| s.spawn(move || t.source.stop_recording()))
             .collect();
         handles.into_iter().map(join_result).collect()
     })
@@ -187,24 +234,26 @@ impl ActiveSession {
         &self.tracks
     }
 
-    /// Current audio levels (see [`Recorder::level`]), one per track.
+    /// Current audio levels (see [`Source::level`]), one per track.
     pub fn levels(&self) -> Vec<(&DeviceInfo, Option<f32>)> {
         self.tracks
             .iter()
-            .map(|t| (&t.device, t.recorder.level()))
+            .map(|t| (&t.device, t.source.level()))
             .collect()
     }
 
-    /// Stop every recorder, write `session.json`, and report what happened.
-    ///
-    /// A failing track does not make this return an error: its failure is
-    /// recorded in the manifest and the other tracks are kept. An error is
-    /// only returned if the manifest itself can't be written.
+    /// Stop every track, write `session.json`, and close the devices.
     pub fn stop(mut self) -> Result<SessionReport> {
         self.finish()
     }
 
-    fn finish(&mut self) -> Result<SessionReport> {
+    /// Stop every track and write `session.json`. The devices stay open;
+    /// take them back with [`ActiveSession::into_sources`].
+    ///
+    /// A failing track does not make this return an error: its failure is
+    /// recorded in the manifest and the other tracks are kept. An error is
+    /// only returned if the manifest itself can't be written.
+    pub fn finish(&mut self) -> Result<SessionReport> {
         self.finished = true;
         let results = stop_all(self.tracks.iter_mut().collect());
         let ended_at = self.clock.now();
@@ -226,6 +275,8 @@ impl ActiveSession {
                         .is_none()
                         .then(|| "the device never delivered any data".to_string())
                 });
+                let health = track.source.health();
+                let (drops_before, lost_before) = track.losses_at_start;
                 TrackEntry {
                     label: track.device.label(),
                     kind: track.device.kind,
@@ -234,6 +285,8 @@ impl ActiveSession {
                     file: track.file.clone(),
                     start_offset_ms: offset(stats.first_media_at),
                     end_offset_ms: offset(stats.last_media_at),
+                    dropouts: health.dropouts.saturating_sub(drops_before),
+                    lost_ms: ((health.lost_ms - lost_before).max(0.0) * 1000.0).round() / 1000.0,
                     note: stats.note,
                     error,
                 }
@@ -252,6 +305,17 @@ impl ActiveSession {
             dir: self.dir.clone(),
             manifest,
         })
+    }
+
+    /// Finish (if not already) and hand back the still-open devices.
+    pub fn into_sources(mut self) -> Vec<Opened> {
+        if !self.finished {
+            let _ = self.finish();
+        }
+        std::mem::take(&mut self.tracks)
+            .into_iter()
+            .map(|t| (t.device, t.source))
+            .collect()
     }
 }
 
@@ -314,7 +378,7 @@ mod tests {
     }
 
     #[test]
-    fn opens_everything_before_starting_anything() {
+    fn opens_everything_before_recording_anything_and_closes_after() {
         let backend = FakeBackend::demo();
         let log = backend.log();
         let devices = all_devices(&backend);
@@ -327,7 +391,8 @@ mod tests {
         let last_open = events.iter().rposition(|e| e.starts_with("open")).unwrap();
         let first_start = events.iter().position(|e| e.starts_with("start")).unwrap();
         assert!(last_open < first_start, "{events:?}");
-        assert_eq!(events.iter().filter(|e| e.starts_with("stop")).count(), 3);
+        assert_eq!(log.count("stop"), 3);
+        assert_eq!(log.count("close"), 3, "stop() closes the devices");
     }
 
     #[test]
@@ -363,32 +428,67 @@ mod tests {
             .err()
             .unwrap();
         assert!(err.to_string().contains("mic1"), "{err}");
-        assert!(entries(root.path()).is_empty(), "session folder removed");
-        assert!(
-            !log.events().iter().any(|e| e.starts_with("start")),
-            "nothing was started"
+        assert!(entries(root.path()).is_empty(), "no session folder created");
+        assert_eq!(log.count("start"), 0, "nothing was recorded");
+        assert_eq!(
+            log.count("close"),
+            log.count("open") - 1,
+            "every opened device closed again"
         );
     }
 
     #[test]
-    fn failed_start_stops_the_others_and_cleans_up() {
+    fn failed_start_stops_the_others_and_hands_sources_back() {
         let backend = FakeBackend::demo().failing_start("fake-cam-1");
         let log = backend.log();
         let devices = all_devices(&backend);
         let root = tempfile::tempdir().unwrap();
+        let ctx = RecordContext::new(MonotonicClock::shared());
+        let sources = open_all(&backend, &devices[..3], &ctx).unwrap();
 
-        let err = start(&backend, &devices[..3], root.path(), MonotonicClock::shared())
+        let (err, sources) = begin(sources, root.path(), MonotonicClock::shared())
             .err()
             .unwrap();
         assert!(err.to_string().contains("cam1"), "{err}");
         assert!(entries(root.path()).is_empty());
+        assert_eq!(sources.len(), 3, "all sources returned, still open");
+        assert_eq!(log.count("close"), 0);
 
         let events = log.events();
         assert!(events.contains(&"stop fake-cam-0".to_string()));
         assert!(events.contains(&"stop fake-cam-2".to_string()));
         assert!(
             !events.contains(&"stop fake-cam-1".to_string()),
-            "the failed one was never running"
+            "the failed one never ran"
+        );
+    }
+
+    #[test]
+    fn sources_survive_a_recording_and_can_record_again() {
+        let backend = FakeBackend::demo();
+        let log = backend.log();
+        let devices = all_devices(&backend);
+        let root = tempfile::tempdir().unwrap();
+        let ctx = RecordContext::new(MonotonicClock::shared());
+        let sources = open_all(&backend, &devices[..2], &ctx).unwrap();
+
+        let mut first = begin(sources, root.path(), MonotonicClock::shared())
+            .ok()
+            .unwrap();
+        first.finish().unwrap();
+        let sources = first.into_sources();
+        assert_eq!(log.count("close"), 0, "still open after the first take");
+
+        let second = begin(sources, root.path(), MonotonicClock::shared())
+            .ok()
+            .unwrap();
+        second.stop().unwrap();
+        assert_eq!(log.count("open"), 2, "never reopened");
+        assert_eq!(log.count("start"), 4);
+        assert_eq!(
+            std::fs::read_dir(root.path()).unwrap().count(),
+            2,
+            "two session folders"
         );
     }
 
@@ -409,6 +509,33 @@ mod tests {
     }
 
     #[test]
+    fn counts_dropouts_that_happened_during_the_recording() {
+        let backend = FakeBackend::demo().dropping_while_recording("fake-cam-2", 4);
+        let devices = all_devices(&backend);
+        let root = tempfile::tempdir().unwrap();
+        let report = start(&backend, &devices[..3], root.path(), MonotonicClock::shared())
+            .unwrap()
+            .stop()
+            .unwrap();
+        let by_label = |l: &str| {
+            report
+                .manifest
+                .tracks
+                .iter()
+                .find(|t| t.label == l)
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(by_label("cam2").dropouts, 4);
+        assert_eq!(by_label("cam2").lost_ms, 132.0);
+        assert_eq!(by_label("cam0").dropouts, 0);
+        assert!(
+            report.problems().is_empty(),
+            "dropouts are warnings, not failures"
+        );
+    }
+
+    #[test]
     fn dropping_a_session_still_finalizes_it() {
         let backend = FakeBackend::demo();
         let log = backend.log();
@@ -420,7 +547,7 @@ mod tests {
             session.dir().to_path_buf()
             // `session` is dropped here without stop()
         };
-        assert_eq!(log.events().iter().filter(|e| e.starts_with("stop")).count(), 2);
+        assert_eq!(log.count("stop"), 2);
         assert!(dir.join("session.json").exists());
     }
 
@@ -457,6 +584,10 @@ mod tests {
     fn empty_device_list_is_rejected() {
         let root = tempfile::tempdir().unwrap();
         let err = start(&FakeBackend::demo(), &[], root.path(), MonotonicClock::shared())
+            .err()
+            .unwrap();
+        assert!(matches!(err, Error::NothingSelected));
+        let (err, _) = begin(vec![], root.path(), MonotonicClock::shared())
             .err()
             .unwrap();
         assert!(matches!(err, Error::NothingSelected));

@@ -57,6 +57,27 @@ fn status(studio: State<'_, SharedStudio>) -> Status {
 }
 
 #[tauri::command]
+async fn select_devices(studio: State<'_, SharedStudio>, ids: Vec<String>) -> CmdResult<Vec<String>> {
+    let studio = studio.inner().clone();
+    blocking(move || commands::select_devices(&studio, &ids)).await
+}
+
+#[tauri::command]
+fn preview(studio: State<'_, SharedStudio>, id: String) -> Option<String> {
+    commands::preview(&studio, &id)
+}
+
+#[tauri::command]
+async fn set_previews(studio: State<'_, SharedStudio>, on: bool) -> CmdResult<()> {
+    let studio = studio.inner().clone();
+    blocking(move || {
+        studio.set_previews(on);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
 fn reveal(path: String) -> CmdResult<()> {
     commands::reveal(&PathBuf::from(path))
 }
@@ -72,7 +93,8 @@ fn stop_then_exit(app: &tauri::AppHandle) {
 }
 
 fn main() {
-    let studio: SharedStudio = Arc::new(Studio::new(tinybooth_platform::backend()));
+    // The app shows small camera previews; the CLI doesn't.
+    let studio: SharedStudio = Arc::new(Studio::new(tinybooth_platform::backend()).with_previews(true));
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -83,6 +105,9 @@ fn main() {
             start_recording,
             stop_recording,
             status,
+            select_devices,
+            preview,
+            set_previews,
             reveal
         ])
         .on_window_event(|window, event| {

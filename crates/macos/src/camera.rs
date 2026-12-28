@@ -1,41 +1,72 @@
 //! Cameras via AVFoundation.
 //!
-//! One camera = one `AVCaptureSession`:
+//! One camera = one `AVCaptureSession`, running from the moment the camera is
+//! switched on, with two outputs:
 //!
 //! ```text
-//! AVCaptureDevice ─► AVCaptureDeviceInput ─► AVCaptureSession ─► AVCaptureMovieFileOutput ─► camN.mov
-//!                                                                   (hardware H.264)
+//!                                              ┌─► AVCaptureMovieFileOutput ─► camN.mov
+//! AVCaptureDevice ─► AVCaptureSession ─────────┤     (full quality, hardware H.264,
+//!                                              │      only while recording)
+//!                                              └─► AVCaptureVideoDataOutput ─► health + preview
+//!                                                    (scaled to 320 px wide in hardware)
 //! ```
+//!
+//! The second output is tiny (about 1/36 of a 1080p frame), so watching every
+//! frame for health and turning a few per second into JPEG previews costs very
+//! little. It is set to *discard late frames*: if the preview code ever falls
+//! behind, macOS drops frames for the preview only; the recording never waits.
 //!
 //! The session asks for 1080p and falls back to the camera's best preset.
 //! UVC webcams deliver compressed MJPEG over USB on their own when the
 //! bandwidth requires it, so three 1080p webcams fit on USB 2.0 busses.
 
 use std::path::Path;
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
+use dispatch2::{DispatchQueue, DispatchRetained};
 use objc2::rc::Retained;
-use objc2::runtime::ProtocolObject;
+use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{AnyThread, DefinedClass, define_class, msg_send};
 use objc2_av_foundation::{
     AVCaptureConnection, AVCaptureDevice, AVCaptureDeviceDiscoverySession, AVCaptureDeviceInput,
     AVCaptureDevicePosition, AVCaptureDeviceTypeBuiltInWideAngleCamera, AVCaptureDeviceTypeExternal,
-    AVCaptureFileOutput, AVCaptureFileOutputRecordingDelegate, AVCaptureMovieFileOutput, AVCaptureSession,
-    AVCaptureSessionPreset, AVCaptureSessionPreset1920x1080, AVCaptureSessionPresetHigh,
+    AVCaptureFileOutput, AVCaptureFileOutputRecordingDelegate, AVCaptureMovieFileOutput, AVCaptureOutput,
+    AVCaptureSession, AVCaptureSessionPreset, AVCaptureSessionPreset1920x1080, AVCaptureSessionPresetHigh,
+    AVCaptureVideoDataOutput, AVCaptureVideoDataOutputSampleBufferDelegate,
     AVErrorRecordingSuccessfullyFinishedKey, AVMediaTypeVideo,
 };
-use objc2_core_media::{CMTime, CMVideoFormatDescriptionGetDimensions};
-use objc2_foundation::{NSArray, NSError, NSNumber, NSObject, NSObjectProtocol, NSString, NSURL};
-use tinybooth_core::{DeviceInfo, DeviceKind, Error, RecordContext, Recorder, Result, TrackStats};
+use objc2_core_media::{CMSampleBuffer, CMTime, CMVideoFormatDescriptionGetDimensions};
+use objc2_core_video::{
+    CVPixelBufferGetBaseAddress, CVPixelBufferGetBytesPerRow, CVPixelBufferGetHeight, CVPixelBufferGetWidth,
+    CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags, CVPixelBufferUnlockBaseAddress,
+};
+use objc2_foundation::{
+    NSArray, NSDictionary, NSError, NSNumber, NSObject, NSObjectProtocol, NSString, NSURL,
+};
+use tinybooth_core::health::GapDetector;
+use tinybooth_core::preview::{self, encode_bgra_jpeg};
+use tinybooth_core::{
+    DeviceInfo, DeviceKind, Error, HealthMeter, PreviewSlot, RecordContext, Result, SharedClock, Source,
+    TrackStats,
+};
 
 use crate::actor::{self, Capture};
 use crate::util::{RecState, describe};
 
-/// How long to wait for a camera to deliver its first frame.
+/// How long to wait for a camera to deliver its first recorded frame.
 const START_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long to wait for a file to be finalized after stopping.
 const STOP_TIMEOUT: Duration = Duration::from_secs(20);
+/// A gap this many frames long (or longer) counts as dropped video. Cameras
+/// lower their frame rate in dim light (30 → 15 fps); that shows up as
+/// "running slow", not as dropped frames.
+const GAP_FRAMES: f64 = 2.5;
+/// Assumed frame rate when the camera doesn't say.
+const DEFAULT_FPS: f64 = 30.0;
+/// `kCVPixelFormatType_32BGRA`.
+const BGRA: u32 = 0x4247_5241;
 
 /// List connected cameras (built-in, USB/UVC, and Continuity cameras).
 pub fn list() -> Vec<DeviceInfo> {
@@ -66,15 +97,157 @@ pub fn list() -> Vec<DeviceInfo> {
     }
 }
 
-/// Prepare a camera recorder (opens the camera, doesn't record yet).
-pub fn open(device: &DeviceInfo, path: &Path, ctx: &RecordContext) -> Result<Box<dyn Recorder>> {
+/// Open a camera: it starts running (health, preview) but doesn't record yet.
+pub fn open(device: &DeviceInfo, ctx: &RecordContext) -> Result<Box<dyn Source>> {
+    let health = HealthMeter::new(ctx.clock.clone());
+    let preview = PreviewSlot::new();
+    preview.set_enabled(ctx.previews);
+    let feed = Arc::new(Feed::new(health.clone(), preview.clone()));
     let device_for_thread = device.clone();
-    let path = path.to_path_buf();
-    let state = Arc::new(RecState::new(ctx.clock.clone()));
-    let recorder = actor::spawn(device, move || {
-        CameraCapture::new(device_for_thread, &path, state)
+    let clock = ctx.clock.clone();
+    let source = actor::spawn(device, health, preview, move || {
+        CameraCapture::new(device_for_thread, feed, clock)
     })?;
-    Ok(Box::new(recorder))
+    Ok(Box::new(source))
+}
+
+/// What the video-frame delegate updates for every frame (on macOS's queue).
+struct Feed {
+    health: HealthMeter,
+    preview: PreviewSlot,
+    recording: AtomicBool,
+    inner: Mutex<FeedInner>,
+}
+
+struct FeedInner {
+    gaps: GapDetector,
+    frame: Duration,
+    last_preview: Option<Instant>,
+}
+
+impl Feed {
+    fn new(health: HealthMeter, preview: PreviewSlot) -> Self {
+        let feed = Feed {
+            health,
+            preview,
+            recording: AtomicBool::new(false),
+            inner: Mutex::new(FeedInner {
+                gaps: GapDetector::new(Duration::ZERO),
+                frame: Duration::ZERO,
+                last_preview: None,
+            }),
+        };
+        feed.set_fps(DEFAULT_FPS);
+        feed
+    }
+
+    fn set_fps(&self, fps: f64) {
+        let fps = if fps.is_finite() && fps > 0.0 {
+            fps
+        } else {
+            DEFAULT_FPS
+        };
+        self.health.set_expected_rate(fps as f32);
+        let frame = Duration::from_secs_f64(1.0 / fps);
+        let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        inner.frame = frame;
+        // `observe` reports gaps beyond one frame + tolerance.
+        inner.gaps = GapDetector::new(frame.mul_f64(GAP_FRAMES - 1.0));
+    }
+
+    /// A frame arrived (`dropped`: it was captured, and recorded, but came
+    /// too late for the preview). Returns true if a preview should be made.
+    fn frame(&self, pts: Option<Duration>, dropped: bool) -> bool {
+        self.health.frames(1);
+        let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(pts) = pts {
+            let frame = inner.frame;
+            if let Some(gap) = inner.gaps.observe(pts, frame) {
+                self.health.dropped(gap);
+            }
+        }
+        if dropped || !self.preview.is_enabled() {
+            return false;
+        }
+        let interval = if self.recording.load(Ordering::Relaxed) {
+            preview::INTERVAL_RECORDING
+        } else {
+            preview::INTERVAL_IDLE
+        };
+        let now = Instant::now();
+        if inner
+            .last_preview
+            .is_some_and(|t| now.duration_since(t) < interval)
+        {
+            return false;
+        }
+        inner.last_preview = Some(now);
+        true
+    }
+}
+
+/// Presentation time of a sample buffer, if valid.
+fn pts(sample: &CMSampleBuffer) -> Option<Duration> {
+    // SAFETY: reading a property of a valid sample buffer.
+    let seconds = unsafe { sample.presentation_time_stamp().seconds() };
+    (seconds.is_finite() && seconds >= 0.0).then(|| Duration::from_secs_f64(seconds))
+}
+
+/// Turn a (small, BGRA) video frame into a JPEG preview.
+fn publish_preview(sample: &CMSampleBuffer, slot: &PreviewSlot) {
+    // SAFETY: the pixel buffer is locked while we read it, and the slice
+    // covers exactly the locked rows.
+    unsafe {
+        let Some(pixels) = sample.image_buffer() else {
+            return;
+        };
+        if CVPixelBufferLockBaseAddress(&pixels, CVPixelBufferLockFlags::ReadOnly) != 0 {
+            return;
+        }
+        let base = CVPixelBufferGetBaseAddress(&pixels) as *const u8;
+        let (w, h) = (CVPixelBufferGetWidth(&pixels), CVPixelBufferGetHeight(&pixels));
+        let stride = CVPixelBufferGetBytesPerRow(&pixels);
+        if !base.is_null() && w > 0 && h > 0 {
+            let data = std::slice::from_raw_parts(base, stride * h);
+            if let Some(jpeg) = encode_bgra_jpeg(w as u32, h as u32, stride, data) {
+                slot.publish(w as u32, h as u32, jpeg);
+            }
+        }
+        CVPixelBufferUnlockBaseAddress(&pixels, CVPixelBufferLockFlags::ReadOnly);
+    }
+}
+
+define_class!(
+    // SAFETY: NSObject has no subclassing requirements and we don't implement Drop.
+    #[unsafe(super(NSObject))]
+    #[name = "TinyboothVideoFrameDelegate"]
+    #[ivars = Arc<Feed>]
+    struct VideoFrameDelegate;
+
+    unsafe impl NSObjectProtocol for VideoFrameDelegate {}
+
+    unsafe impl AVCaptureVideoDataOutputSampleBufferDelegate for VideoFrameDelegate {
+        #[unsafe(method(captureOutput:didOutputSampleBuffer:fromConnection:))]
+        fn did_output(&self, _output: &AVCaptureOutput, sample: &CMSampleBuffer, _connection: &AVCaptureConnection) {
+            let feed = self.ivars();
+            if feed.frame(pts(sample), false) {
+                publish_preview(sample, &feed.preview);
+            }
+        }
+
+        #[unsafe(method(captureOutput:didDropSampleBuffer:fromConnection:))]
+        fn did_drop(&self, _output: &AVCaptureOutput, sample: &CMSampleBuffer, _connection: &AVCaptureConnection) {
+            self.ivars().frame(pts(sample), true);
+        }
+    }
+);
+
+impl VideoFrameDelegate {
+    fn new(feed: Arc<Feed>) -> Retained<Self> {
+        let this = Self::alloc().set_ivars(feed);
+        // SAFETY: NSObject's init is always safe to call on a fresh allocation.
+        unsafe { msg_send![super(this), init] }
+    }
 }
 
 define_class!(
@@ -137,16 +310,38 @@ fn finished_successfully(error: &NSError) -> bool {
 
 struct CameraCapture {
     device: DeviceInfo,
+    clock: SharedClock,
     session: Retained<AVCaptureSession>,
     output: Retained<AVCaptureMovieFileOutput>,
-    delegate: Retained<FileRecordingDelegate>,
-    url: Retained<NSURL>,
-    state: Arc<RecState>,
+    feed: Arc<Feed>,
+    // Kept alive while the session runs.
+    _frames: Retained<AVCaptureVideoDataOutput>,
+    _frame_delegate: Retained<VideoFrameDelegate>,
+    _queue: DispatchRetained<DispatchQueue>,
+    /// The recording in progress, if any.
+    take: Option<(Retained<FileRecordingDelegate>, Arc<RecState>)>,
     resolution: String,
 }
 
+/// Settings asking for small BGRA frames, `width` wide.
+fn small_bgra_settings(width: u32, height: u32) -> Retained<NSDictionary<NSString, AnyObject>> {
+    let keys = [
+        NSString::from_str("PixelFormatType"), // kCVPixelBufferPixelFormatTypeKey
+        NSString::from_str("Width"),           // kCVPixelBufferWidthKey
+        NSString::from_str("Height"),          // kCVPixelBufferHeightKey
+    ];
+    let values = [
+        NSNumber::new_u32(BGRA),
+        NSNumber::new_u32(width),
+        NSNumber::new_u32(height),
+    ];
+    let keys: Vec<&NSString> = keys.iter().map(|k| &**k).collect();
+    let values: Vec<&AnyObject> = values.iter().map(|v| -> &AnyObject { v }).collect();
+    NSDictionary::from_slices(&keys, &values)
+}
+
 impl CameraCapture {
-    fn new(device: DeviceInfo, path: &Path, state: Arc<RecState>) -> Result<Self> {
+    fn new(device: DeviceInfo, feed: Arc<Feed>, clock: SharedClock) -> Result<Self> {
         // SAFETY: standard AVFoundation setup, all on this (the actor) thread.
         unsafe {
             let av_device = AVCaptureDevice::deviceWithUniqueID(&NSString::from_str(&device.id))
@@ -176,58 +371,93 @@ impl CameraCapture {
                 return Err(Error::device(&device, "cannot record this camera to a file"));
             }
             session.addOutput(&output);
+
+            // The small frame feed for health and previews.
+            let dims = CMVideoFormatDescriptionGetDimensions(&av_device.activeFormat().formatDescription());
+            let (pw, ph) = preview::preview_size(dims.width.max(0) as u32, dims.height.max(0) as u32);
+            let frames = AVCaptureVideoDataOutput::new();
+            frames.setVideoSettings(Some(&small_bgra_settings(pw, ph)));
+            frames.setAlwaysDiscardsLateVideoFrames(true);
+            let queue = DispatchQueue::new(&format!("tinybooth.{}.frames", device.label()), None);
+            if session.canAddOutput(&frames) {
+                session.addOutput(&frames);
+            }
             session.commitConfiguration();
 
+            // Now that the format is settled, tell the health meter the frame rate.
+            let frame = av_device.activeVideoMinFrameDuration().seconds();
+            let fps = if frame.is_finite() && frame > 0.0 {
+                1.0 / frame
+            } else {
+                DEFAULT_FPS
+            };
+            feed.set_fps(fps);
+            let frame_delegate = VideoFrameDelegate::new(feed.clone());
+            frames.setSampleBufferDelegate_queue(
+                Some(ProtocolObject::from_ref(&*frame_delegate)),
+                Some(&queue),
+            );
+
+            session.startRunning();
+            if !session.isRunning() {
+                return Err(Error::device(&device, "camera did not start"));
+            }
+
             let dims = CMVideoFormatDescriptionGetDimensions(&av_device.activeFormat().formatDescription());
-            let path_str = path
-                .to_str()
-                .ok_or_else(|| Error::device(&device, "output path is not valid UTF-8"))?;
             Ok(CameraCapture {
-                url: NSURL::fileURLWithPath(&NSString::from_str(path_str)),
-                delegate: FileRecordingDelegate::new(state.clone()),
-                resolution: format!("{}x{}", dims.width, dims.height),
+                resolution: format!("{}x{} @ {:.0} fps", dims.width, dims.height, fps),
                 device,
+                clock,
                 session,
                 output,
-                state,
+                feed,
+                _frames: frames,
+                _frame_delegate: frame_delegate,
+                _queue: queue,
+                take: None,
             })
         }
     }
 }
 
 impl Capture for CameraCapture {
-    fn start(&mut self) -> Result<()> {
+    fn start_recording(&mut self, path: &Path) -> Result<()> {
+        let path_str = path
+            .to_str()
+            .ok_or_else(|| Error::device(&self.device, "output path is not valid UTF-8"))?;
+        let state = Arc::new(RecState::new(self.clock.clone()));
+        let delegate = FileRecordingDelegate::new(state.clone());
         // SAFETY: objects were created on this thread and are used only here.
         unsafe {
-            self.session.startRunning();
             if !self.session.isRunning() {
-                return Err(Error::device(&self.device, "camera did not start"));
+                return Err(Error::device(&self.device, "camera stopped (unplugged?)"));
             }
             self.output.startRecordingToOutputFileURL_recordingDelegate(
-                &self.url,
-                ProtocolObject::from_ref(&*self.delegate),
+                &NSURL::fileURLWithPath(&NSString::from_str(path_str)),
+                ProtocolObject::from_ref(&*delegate),
             );
         }
-        let events = self
-            .state
-            .wait(START_TIMEOUT, |e| e.started.is_some() || e.finished.is_some());
+        let events = state.wait(START_TIMEOUT, |e| e.started.is_some() || e.finished.is_some());
         if let Some(Some(error)) = events.finished {
-            // SAFETY: as above.
-            unsafe { self.session.stopRunning() };
             return Err(Error::device(&self.device, error));
         }
+        self.feed.recording.store(true, Ordering::Relaxed);
+        self.take = Some((delegate, state));
         // If the first frame is slow we keep going; the manifest will say if
         // the camera never delivered anything.
         Ok(())
     }
 
-    fn stop(&mut self) -> Result<TrackStats> {
+    fn stop_recording(&mut self) -> Result<TrackStats> {
+        let Some((_delegate, state)) = self.take.take() else {
+            return Ok(TrackStats::default());
+        };
+        self.feed.recording.store(false, Ordering::Relaxed);
         // SAFETY: as above.
         unsafe { self.output.stopRecording() };
-        let stopped_at = self.state.now();
-        let events = self.state.wait(STOP_TIMEOUT, |e| e.finished.is_some());
-        // SAFETY: as above.
-        unsafe { self.session.stopRunning() };
+        let stopped_at = state.now();
+        let events = state.wait(STOP_TIMEOUT, |e| e.finished.is_some());
+        self.feed.health.set_bytes(0);
         match events.finished {
             None => Err(Error::device(&self.device, "timed out finishing the video file")),
             Some(Some(error)) => Err(Error::device(&self.device, error)),
@@ -238,11 +468,113 @@ impl Capture for CameraCapture {
             }),
         }
     }
+
+    fn tick(&mut self) {
+        // SAFETY: as above.
+        unsafe {
+            if !self.session.isRunning() {
+                self.feed.health.fail("camera stopped (unplugged?)");
+            }
+            if self.take.is_some() {
+                // How much video has been written: this is the bit rate shown in the app.
+                self.feed
+                    .health
+                    .set_bytes(self.output.recordedFileSize().max(0) as u64);
+            }
+        }
+        if let Some((_, state)) = &self.take {
+            if let Some(Some(error)) = state.peek().finished {
+                self.feed.health.fail(error);
+            }
+        }
+    }
+}
+
+impl Drop for CameraCapture {
+    fn drop(&mut self) {
+        // SAFETY: as above; stops the camera (its light turns off).
+        unsafe { self.session.stopRunning() };
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tinybooth_core::{HealthLevel, ManualClock};
+
+    fn feed(clock: Arc<ManualClock>) -> Feed {
+        let feed = Feed::new(HealthMeter::new(clock), PreviewSlot::new());
+        feed.set_fps(30.0);
+        feed
+    }
+
+    fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
+
+    #[test]
+    fn steady_frames_are_healthy() {
+        let clock = Arc::new(ManualClock::new());
+        let feed = feed(clock.clone());
+        for i in 0..60u64 {
+            clock.set(ms(i * 1000 / 30));
+            feed.frame(Some(Duration::from_secs_f64(i as f64 / 30.0)), false);
+        }
+        clock.set(ms(2000));
+        let h = feed.health.snapshot();
+        assert_eq!(h.dropouts, 0);
+        assert_eq!(h.level, HealthLevel::Good, "{h:?}");
+    }
+
+    #[test]
+    fn dim_light_half_rate_is_slow_not_dropped() {
+        let clock = Arc::new(ManualClock::new());
+        let feed = feed(clock.clone());
+        for i in 0..30u64 {
+            clock.set(ms(i * 1000 / 15));
+            feed.frame(Some(Duration::from_secs_f64(i as f64 / 15.0)), false);
+        }
+        let h = feed.health.snapshot();
+        assert_eq!(h.dropouts, 0);
+        assert_eq!(h.level, HealthLevel::Struggling, "{h:?}");
+    }
+
+    #[test]
+    fn missing_frames_count_as_a_dropout() {
+        let clock = Arc::new(ManualClock::new());
+        let feed = feed(clock);
+        feed.frame(Some(ms(0)), false);
+        feed.frame(Some(ms(33)), false);
+        feed.frame(Some(ms(200)), false);
+        assert_eq!(feed.health.losses().0, 1);
+    }
+
+    #[test]
+    fn late_frames_still_count_as_captured() {
+        let feed = feed(Arc::new(ManualClock::new()));
+        assert!(feed.frame(Some(ms(0)), false), "first frame makes a preview");
+        assert!(
+            !feed.frame(Some(ms(33)), true),
+            "dropped-for-preview frames make none"
+        );
+        feed.frame(Some(ms(66)), false);
+        assert_eq!(feed.health.losses().0, 0);
+    }
+
+    #[test]
+    fn previews_are_rate_limited_and_can_be_off() {
+        let feed = feed(Arc::new(ManualClock::new()));
+        assert!(feed.frame(None, false));
+        assert!(!feed.frame(None, false), "too soon after the last one");
+        feed.preview.set_enabled(false);
+        feed.inner.lock().unwrap().last_preview = None;
+        assert!(!feed.frame(None, false));
+    }
+
+    #[test]
+    fn bgra_settings_have_three_keys() {
+        assert_eq!(small_bgra_settings(320, 180).count(), 3);
+    }
 
     /// Talks to real hardware: `cargo test -p tinybooth-macos -- --ignored`.
     #[test]

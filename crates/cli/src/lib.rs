@@ -149,16 +149,14 @@ fn record(
         if out.live && last_draw.elapsed() >= Duration::from_millis(100) {
             last_draw = Instant::now();
             let status = studio.status();
-            let meters: Vec<(String, f32)> = status
-                .tracks
-                .iter()
-                .filter_map(|t| t.meter.map(|m| (t.label.clone(), m)))
-                .collect();
+            if status.busy {
+                continue;
+            }
             // \r returns to the line start; \x1b[K clears the rest of it.
             write!(
                 out.out,
                 "\r{}\x1b[K",
-                ui::status_line(status.elapsed_ms, &meters, out.style)
+                ui::status_line(status.elapsed_ms, &status.tracks, out.style)
             )?;
             out.out.flush()?;
         }

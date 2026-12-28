@@ -41,6 +41,13 @@ You pick your sources, press record, and get clean separate files.
   seconds, not the session.
 - **Desktop app and command line.** A small, simple window, plus a
   `tinybooth` command for scripts and terminal users.
+- **Live health light for every input.** Green: all data is arriving.
+  Yellow: it's struggling (running slow, or the disk is falling behind).
+  Red: data was lost. Next to it you see what's coming in: frames per second
+  and megabits per second.
+- **Small camera previews.** Each switched-on camera shows a 200-pixel live
+  picture, so you know it's pointed the right way. Previews never slow the
+  recording down (see [below](#previews-and-performance)).
 - **Checks permissions first.** If macOS blocks the camera, microphone or
   screen, Tinybooth tells you exactly which setting to change.
 
@@ -84,13 +91,38 @@ Run `make install-app` to also copy it into `/Applications`.
 
 ## Using the app
 
-1. Switch on the cameras, microphones and screens you want.
+1. Switch on the cameras, microphones and screens you want. Each one opens
+   right away: cameras show a small preview, microphones a level meter, and
+   everything gets a health light (see below).
 2. Press the red button (or the space bar).
 3. Press it again to stop. Tinybooth finishes the files and shows you where
    they are.
 
 Click **Saves to …** to choose a different folder. Your choices are
 remembered next time.
+
+### The health light
+
+| Light | Means | What to do |
+|-------|-------|------------|
+| 🟢 green | Everything the device sends is arriving on time. | Nothing. |
+| 🟡 yellow | Struggling: fewer frames than expected (often a camera lowering its frame rate in dim light), the disk falling behind, or a drop in the last 10 seconds. | Add light, use a faster disk, or move the camera to another USB port. |
+| 🔴 red | Data was lost in the last 3 seconds, the device stopped sending, or it reported an error. | Check the cable and USB hub; see [hardware tips](#hardware-tips-for-multi-camera-setups). |
+
+The text next to the light shows what's being captured, for example
+`30 fps · 8.1 Mb/s` for a recording camera or `48.0 kHz · 1.5 Mb/s` for a
+microphone. Every dropout during a recording is also counted in the result
+card and in `session.json` (`dropouts`, `lost_ms`).
+
+### Previews and performance
+
+Previews are cheap by design. The full-size video goes straight from the
+camera to the Mac's hardware encoder and onto disk; Tinybooth never touches
+it. For the preview, macOS makes a separate 320-pixel copy of each frame
+(about 1/36 of a 1080p frame), and Tinybooth turns 8 of those per second
+into a small JPEG (4 per second while recording). If anything about the
+preview falls behind, macOS throws away *preview* frames only. The recording
+never waits. To be extra careful on a slow Mac, click **Hide previews**.
 
 ## Using the command line
 
@@ -124,7 +156,8 @@ tinybooth record screen mic:shure --duration 10m
 tinybooth doctor
 ```
 
-While recording you see a timer and a level meter for each microphone. Press
+While recording you see a timer, a health dot for each source and a level
+meter for each microphone. Press
 **Ctrl+C** to stop. Tinybooth then finishes every file and prints a summary:
 
 ```
@@ -150,10 +183,14 @@ hundred milliseconds. `session.json` records the exact offsets:
   "duration_ms": 2537114.2,
   "tracks": [
     { "label": "cam0", "file": "cam0-insta360-link-2.mov", "start_offset_ms": 412.7, ... },
-    { "label": "mic0", "file": "mic0-shure-mv7.wav",       "start_offset_ms": 20.5,  ... }
+    { "label": "mic0", "file": "mic0-shure-mv7.wav",       "start_offset_ms": 20.5,  ... },
+    { "label": "cam1", "file": "cam1-usb-camera.mov",      "start_offset_ms": 398.1,
+      "dropouts": 2, "lost_ms": 133.4, ... }
   ]
 }
 ```
+
+`dropouts` and `lost_ms` only appear for tracks that lost data.
 
 To sync, place each clip on the timeline `start_offset_ms` after zero. For a
 quick manual check, clap once at the start of a recording. The clap is easy
@@ -219,7 +256,6 @@ docs/         ARCHITECTURE.md
 
 - Windows backend (Media Foundation cameras, Windows.Graphics.Capture screens)
 - Linux backend (V4L2 cameras, PipeWire screens)
-- Live camera previews in the app
 - Choose resolution / frame rate per camera
 - Optional system-audio track
 - RF64 audio files for recordings longer than ~6 hours per mic

@@ -11,10 +11,12 @@
 //! * **Permissions**: camera / microphone via `AVCaptureDevice`, screen via
 //!   CoreGraphics.
 //!
-//! Because Rust code never touches individual video frames, recording three
-//! 1080p cameras costs almost no CPU.
+//! Full-size video never passes through Rust code: it goes straight from the
+//! camera to the hardware encoder to disk, so recording three 1080p cameras
+//! costs almost no CPU. Rust only sees a tiny 320-pixel copy of each camera
+//! (for the health light and the preview).
 //!
-//! Apple's objects are not thread-safe in general, so every recorder owns a
+//! Apple's objects are not thread-safe in general, so every open device owns a
 //! dedicated thread (an "actor") that creates, uses and destroys its objects;
 //! the rest of the program just sends it `Start` / `Stop` messages. See
 //! [`actor`].
@@ -39,9 +41,7 @@ pub use backend::MacBackend;
 
 #[cfg(target_os = "macos")]
 mod backend {
-    use std::path::Path;
-
-    use tinybooth_core::{Backend, DeviceInfo, DeviceKind, Permission, RecordContext, Recorder, Result};
+    use tinybooth_core::{Backend, DeviceInfo, DeviceKind, Permission, RecordContext, Result, Source};
 
     use crate::{camera, permissions, screen};
 
@@ -71,10 +71,10 @@ mod backend {
             Ok(devices)
         }
 
-        fn open(&self, device: &DeviceInfo, path: &Path, ctx: &RecordContext) -> Result<Box<dyn Recorder>> {
+        fn open(&self, device: &DeviceInfo, ctx: &RecordContext) -> Result<Box<dyn Source>> {
             match device.kind {
-                DeviceKind::Camera => camera::open(device, path, ctx),
-                DeviceKind::Screen => screen::open(device, path, ctx),
+                DeviceKind::Camera => camera::open(device, ctx),
+                DeviceKind::Screen => screen::open(device, ctx),
                 DeviceKind::Microphone => Err(tinybooth_core::Error::Backend(
                     "microphones are recorded by the audio backend".into(),
                 )),

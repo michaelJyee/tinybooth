@@ -1,11 +1,22 @@
-//! The two traits every platform implements: [`Backend`] and [`Recorder`].
+//! The two traits every platform implements: [`Backend`] and [`Source`].
 //!
 //! A *trait* in Rust is like an interface: a list of methods a type promises
 //! to provide. The session code only ever talks to `dyn Backend` / `dyn
-//! Recorder` ("some type implementing this trait"), so it works the same with
+//! Source` ("some type implementing this trait"), so it works the same with
 //! real hardware on macOS, a future Windows backend, or the fake test backend.
+//!
+//! A source's life:
+//!
+//! ```text
+//!  Backend::open ──► Source (device is open: health, levels, preview run)
+//!                      │  start_recording(path) ─► writing a file
+//!                      │  stop_recording()      ─► file finished, still open
+//!                      │  start_recording(path) ─► ... (as often as you like)
+//!                      ▼
+//!                    drop  ─► device closed
+//! ```
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -13,6 +24,8 @@ use serde::{Deserialize, Serialize};
 use crate::clock::SharedClock;
 use crate::device::{DeviceInfo, DeviceKind};
 use crate::error::{Error, Result};
+use crate::health::Health;
+use crate::preview::Preview;
 
 /// Whether the operating system lets us use a kind of device.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,34 +45,48 @@ impl Permission {
     }
 }
 
-/// Everything a recorder needs besides the device itself.
+/// Everything a source needs besides the device itself.
 #[derive(Clone, Debug)]
 pub struct RecordContext {
-    /// The session-wide clock. Read it when the first frame/sample arrives.
+    /// The shared clock. Read it when the first recorded frame/sample arrives.
     pub clock: SharedClock,
-    /// The session folder the file lives in.
-    pub session_dir: PathBuf,
+    /// Whether to make preview images (the app does; the CLI doesn't).
+    pub previews: bool,
 }
 
-/// What a recorder reports once it has stopped.
+impl RecordContext {
+    pub fn new(clock: SharedClock) -> Self {
+        RecordContext {
+            clock,
+            previews: false,
+        }
+    }
+
+    pub fn with_previews(mut self, on: bool) -> Self {
+        self.previews = on;
+        self
+    }
+}
+
+/// What a source reports once a recording has stopped.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TrackStats {
-    /// Clock reading when the first frame/sample was written. `None` if the
-    /// device never delivered anything.
+    /// Clock reading when the first recorded frame/sample arrived. `None` if
+    /// the device never delivered anything.
     pub first_media_at: Option<Duration>,
     /// Clock reading when recording stopped.
     pub last_media_at: Option<Duration>,
-    /// Optional informational note shown to the user (e.g. "48 kHz, 2 ch").
+    /// Optional informational note shown to the user (e.g. "48 kHz · 1 ch").
     pub note: Option<String>,
 }
 
-/// A source of devices, and the factory for recorders.
+/// A source of devices, and the factory for [`Source`]s.
 ///
 /// A backend usually covers some kinds only: the macOS backend does cameras
 /// and screens, the audio backend does microphones. [`CompositeBackend`]
 /// glues several together.
 pub trait Backend: Send + Sync {
-    /// Short name for diagnostics, e.g. `"avfoundation"`.
+    /// Short name for diagnostics, e.g. `"macos"`.
     fn name(&self) -> &'static str;
 
     /// Which kinds of device this backend handles.
@@ -68,10 +95,9 @@ pub trait Backend: Send + Sync {
     /// List currently connected devices. Indices are assigned later.
     fn devices(&self) -> Result<Vec<DeviceInfo>>;
 
-    /// Prepare a recorder that will write `device` to `path`. It must not
-    /// start capturing yet: all recorders are opened first, then started
-    /// together, so they begin as close in time as possible.
-    fn open(&self, device: &DeviceInfo, path: &Path, ctx: &RecordContext) -> Result<Box<dyn Recorder>>;
+    /// Open a device. It starts delivering data (for health, level meters and
+    /// previews) but writes no file until [`Source::start_recording`].
+    fn open(&self, device: &DeviceInfo, ctx: &RecordContext) -> Result<Box<dyn Source>>;
 
     /// Current OS permission for a kind of device.
     fn permission(&self, _kind: DeviceKind) -> Permission {
@@ -84,21 +110,40 @@ pub trait Backend: Send + Sync {
     }
 }
 
-/// One running capture writing to one file.
+/// One open device. Dropping it closes the device (finishing any file first).
 ///
-/// `Send` means it can be moved to another thread — needed because the app
-/// keeps recorders in shared state.
-pub trait Recorder: Send {
-    /// Begin capturing. Should return quickly.
-    fn start(&mut self) -> Result<()>;
+/// `Send` means it can be moved to another thread, which is needed because
+/// the app keeps sources in shared state.
+pub trait Source: Send {
+    /// Begin writing to `path`. Should return quickly.
+    fn start_recording(&mut self, path: &Path) -> Result<()>;
 
-    /// Stop capturing and finish the file (wait until it is fully written).
-    fn stop(&mut self) -> Result<TrackStats>;
+    /// Stop writing and finish the file (wait until it is fully written).
+    /// The device stays open. Does nothing if not recording.
+    fn stop_recording(&mut self) -> Result<TrackStats>;
 
     /// Peak audio level since the last call, `0.0..=1.0`. `None` for video.
     fn level(&self) -> Option<f32> {
         None
     }
+
+    /// Is data arriving as it should? See [`crate::health`].
+    fn health(&self) -> Health {
+        Health::unknown()
+    }
+
+    /// The newest preview image, for sources that make them.
+    fn preview(&self) -> Option<Preview> {
+        None
+    }
+
+    /// Sequence number of the newest preview (cheap; no image copy).
+    fn preview_seq(&self) -> Option<u64> {
+        self.preview().map(|p| p.seq)
+    }
+
+    /// Turn preview images on or off.
+    fn set_previews(&self, _on: bool) {}
 }
 
 /// Several backends presented as one.
@@ -157,8 +202,8 @@ impl Backend for CompositeBackend {
         }
     }
 
-    fn open(&self, device: &DeviceInfo, path: &Path, ctx: &RecordContext) -> Result<Box<dyn Recorder>> {
-        self.for_kind(device.kind)?.open(device, path, ctx)
+    fn open(&self, device: &DeviceInfo, ctx: &RecordContext) -> Result<Box<dyn Source>> {
+        self.for_kind(device.kind)?.open(device, ctx)
     }
 
     fn permission(&self, kind: DeviceKind) -> Permission {
@@ -177,7 +222,12 @@ impl Backend for CompositeBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::clock::MonotonicClock;
     use crate::fake::FakeBackend;
+
+    fn ctx() -> RecordContext {
+        RecordContext::new(MonotonicClock::shared())
+    }
 
     #[test]
     fn composite_merges_devices_and_routes_by_kind() {
@@ -192,16 +242,9 @@ mod tests {
         let devices = composite.devices().unwrap();
         assert_eq!(devices.len(), 2);
 
-        let dir = tempfile::tempdir().unwrap();
-        let ctx = RecordContext {
-            clock: crate::clock::MonotonicClock::shared(),
-            session_dir: dir.path().into(),
-        };
-        composite
-            .open(&devices[1], &dir.path().join("m.wav"), &ctx)
-            .unwrap();
+        drop(composite.open(&devices[1], &ctx()).unwrap());
         assert!(cam_log.events().is_empty());
-        assert_eq!(mic_log.events(), vec!["open m"]);
+        assert_eq!(mic_log.events(), vec!["open m", "close m"]);
     }
 
     #[test]
@@ -210,15 +253,7 @@ mod tests {
             FakeBackend::new(vec![]).handling(&[DeviceKind::Microphone]),
         )]);
         let screen = DeviceInfo::new("s", DeviceKind::Screen, "Display");
-        let dir = tempfile::tempdir().unwrap();
-        let ctx = RecordContext {
-            clock: crate::clock::MonotonicClock::shared(),
-            session_dir: dir.path().into(),
-        };
-        let err = composite
-            .open(&screen, &dir.path().join("s.mov"), &ctx)
-            .err()
-            .unwrap();
+        let err = composite.open(&screen, &ctx()).err().unwrap();
         assert!(err.to_string().contains("not supported"));
         assert_eq!(composite.permission(DeviceKind::Screen), Permission::Restricted);
     }

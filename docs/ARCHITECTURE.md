@@ -12,11 +12,12 @@ Contents:
 3. [The crates, one by one](#3-the-crates-one-by-one)
 4. [What happens when you press record](#4-what-happens-when-you-press-record)
 5. [Keeping tracks in sync](#5-keeping-tracks-in-sync)
-6. [Threads: who runs where](#6-threads-who-runs-where)
-7. [Files and crash safety](#7-files-and-crash-safety)
-8. [How it's tested](#8-how-its-tested)
-9. [Common changes, step by step](#9-common-changes-step-by-step)
-10. [Glossary](#10-glossary)
+6. [Health and previews](#6-health-and-previews)
+7. [Threads: who runs where](#7-threads-who-runs-where)
+8. [Files and crash safety](#8-files-and-crash-safety)
+9. [How it's tested](#9-how-its-tested)
+10. [Common changes, step by step](#10-common-changes-step-by-step)
+11. [Glossary](#11-glossary)
 
 ---
 
@@ -39,7 +40,7 @@ around one rule:
               ┌──────────────────────────────────────────────────┐
               │ tinybooth-core                                    │
               │ Studio · Session · Clock · Manifest · Selection   │
-              │ defines the Backend + Recorder traits ("plugs")   │
+              │ defines the Backend + Source traits ("plugs")     │
               └──────────────────────┬───────────────────────────┘
                                      │ calls through the traits
              ┌───────────────────────┼────────────────────────┐
@@ -136,22 +137,33 @@ two most important lines in the project are in
 ```rust
 pub trait Backend: Send + Sync {
     fn devices(&self) -> Result<Vec<DeviceInfo>>;
-    fn open(&self, device: &DeviceInfo, path: &Path, ctx: &RecordContext)
-        -> Result<Box<dyn Recorder>>;
+    fn open(&self, device: &DeviceInfo, ctx: &RecordContext) -> Result<Box<dyn Source>>;
     // ...
 }
 
-pub trait Recorder: Send {
-    fn start(&mut self) -> Result<()>;
-    fn stop(&mut self) -> Result<TrackStats>;
-    fn level(&self) -> Option<f32> { None }   // a default implementation
+pub trait Source: Send {
+    fn start_recording(&mut self, path: &Path) -> Result<()>;
+    fn stop_recording(&mut self) -> Result<TrackStats>;
+    fn level(&self) -> Option<f32> { None }       // a default implementation
+    fn health(&self) -> Health { Health::unknown() }
+    fn preview(&self) -> Option<Preview> { None }
+    // ...
 }
 ```
 
+A **source** is one *open* device. Opening it starts the data flowing (so
+the app can show its health light, level meter and preview); recording
+just decides whether that data is also written to a file. Dropping the
+source closes the device. One source can record many times:
+
+```
+Backend::open ──► Source ── start_recording(path) ── stop_recording() ── … ──► drop (closed)
+```
+
 - `impl Backend for MacBackend { ... }` makes `MacBackend` fulfil the trait.
-- `Box<dyn Recorder>` means "some value that implements `Recorder`; I don't
-  care which type". This lets the session hold a camera recorder, a
-  microphone recorder and a fake recorder in the same list.
+- `Box<dyn Source>` means "some value that implements `Source`; I don't
+  care which type". This lets the session hold a camera, a microphone and a
+  fake device in the same list.
 - `Send` / `Sync` are promises that a type is safe to move to / share
   between threads. The compiler checks this, which is why thread bugs are
   rare in Rust.
@@ -186,7 +198,7 @@ that's forgotten or interrupted by a crash still finishes its files
 ### Sharing between threads: `Arc`, `Mutex`, atomics, channels
 
 - `Arc<T>`: a shared, reference-counted pointer. `clone()` makes another
-  handle to the *same* value. Used for the clock, which every recorder shares.
+  handle to the *same* value. Used for the clock, which every source shares.
 - `Mutex<T>`: a lock. `studio.active.lock()` gives exclusive access to the
   running session.
 - `AtomicBool` / `AtomicU32`: a single number many threads can read and
@@ -195,7 +207,7 @@ that's forgotten or interrupted by a crash still finishes its files
   pass audio buffers to the writer thread and commands to camera threads.
 - `std::thread::scope`: start threads that may borrow local data. All of
   them are joined before the block ends. Used to start and stop all
-  recorders in parallel.
+  devices in parallel.
 
 ### Closures
 
@@ -241,13 +253,15 @@ they only run with `cargo test -- --ignored`.
 | File | What's in it |
 |---|---|
 | [`device.rs`](../crates/core/src/device.rs) | `DeviceKind`, `DeviceInfo`, and `assign_indices` (numbers devices `cam0, cam1…` per kind). |
-| [`backend.rs`](../crates/core/src/backend.rs) | The `Backend` and `Recorder` traits, `Permission`, `TrackStats`, and `CompositeBackend`, which merges several backends into one. |
+| [`backend.rs`](../crates/core/src/backend.rs) | The `Backend` and `Source` traits, `Permission`, `TrackStats`, and `CompositeBackend`, which merges several backends into one. |
 | [`clock.rs`](../crates/core/src/clock.rs) | The `Clock` trait, the real `MonotonicClock`, and `ManualClock` for tests. |
 | [`selection.rs`](../crates/core/src/selection.rs) | Parses `cam:0`, `mic:shure`, `screen` into `Selector`s and resolves them to devices. |
 | [`naming.rs`](../crates/core/src/naming.rs) | Folder names (`2026-12-28_14-30-05`), file names (`cam1-logitech-c920.mov`), unique folder creation. |
-| [`session.rs`](../crates/core/src/session.rs) | **The most important file.** Opens, starts and stops all recorders together; cleans up on failure; writes the manifest. |
+| [`session.rs`](../crates/core/src/session.rs) | **The most important file.** Opens devices, starts and stops all of them recording together; cleans up on failure; counts dropouts; writes the manifest. |
 | [`manifest.rs`](../crates/core/src/manifest.rs) | `session.json`: its fields, reading and writing (atomically). |
-| [`studio.rs`](../crates/core/src/studio.rs) | `Studio`: a thread-safe wrapper holding the backend and at most one running session; checks permissions; reports `Status` for the UI. |
+| [`studio.rs`](../crates/core/src/studio.rs) | `Studio`: a thread-safe wrapper holding the backend, the switched-on ("armed") devices and at most one running session; checks permissions; reports `Status` (level, health, preview number per device) for the UI. |
+| [`health.rs`](../crates/core/src/health.rs) | The green/yellow/red rules (`classify`), the lock-free `HealthMeter` capture code reports to, and `GapDetector`, which spots missing data from timestamps. See [section 6](#6-health-and-previews). |
+| [`preview.rs`](../crates/core/src/preview.rs) | `PreviewSlot` (the newest preview image of a camera) and the BGRA→JPEG encoder. |
 | [`level.rs`](../crates/core/src/level.rs) | Audio peak / dBFS math and a lock-free `LevelMeter`. |
 | [`fake.rs`](../crates/core/src/fake.rs) | `FakeBackend`: pretend devices, failures you can switch on, and an event log for tests. |
 | [`error.rs`](../crates/core/src/error.rs) | The single `Error` type. Messages say what went wrong and what to do. |
@@ -258,30 +272,38 @@ Uses [`cpal`](https://docs.rs/cpal) (CoreAudio / WASAPI / ALSA) to capture and
 [`hound`](https://docs.rs/hound) to write WAV files.
 
 ```
-sound card ─► cpal callback (real-time thread)        writer thread
+sound card ─► cpal callback (real-time thread)        mic thread
               • convert samples to f32                  │
-              • update the level meter                  │
-              • note the time of the first buffer       │
+              • update the level meter + health         │  while recording:
+              • look for gaps in the capture times      │
               • push the buffer into a channel ────────► WavSink ─► micN.wav
 ```
 
-The real-time callback must never wait (on disk, on a lock), or the audio
-would crackle. That's why it only hands buffers to a channel. See
+The microphone opens when you switch it on, so its meter and health light
+work before you record. Recording only tells the mic thread to start (or
+stop) writing what arrives. The real-time callback must never wait (on
+disk, on a lock), or the audio would crackle. That's why it only hands
+buffers to a channel. See
 [`lib.rs`](../crates/audio/src/lib.rs) and [`wav.rs`](../crates/audio/src/wav.rs).
 
 ### `crates/macos`: cameras and screens on macOS
 
 - [`camera.rs`](../crates/macos/src/camera.rs): one `AVCaptureSession` per
-  camera, with an `AVCaptureMovieFileOutput` that encodes H.264 in hardware
-  and writes `.mov` directly. Rust never touches individual frames, which is
-  why three cameras cost almost no CPU.
+  camera, running from the moment it's switched on, with two outputs. An
+  `AVCaptureMovieFileOutput` encodes full-size H.264 in hardware and writes
+  `.mov` directly (only while recording). An `AVCaptureVideoDataOutput`
+  delivers a tiny 320-pixel copy of every frame for health and previews.
+  Rust never touches full-size frames, which is why three cameras cost
+  almost no CPU.
 - [`screen.rs`](../crates/macos/src/screen.rs): ScreenCaptureKit's
-  `SCStream` + `SCRecordingOutput`, also writing `.mov` directly. Displays are
-  listed with CoreGraphics, which needs no permission.
+  `SCStream` + `SCRecordingOutput`, also writing `.mov` directly. Switching a
+  screen on only checks it can be captured; the stream is built when
+  recording starts. Displays are listed with CoreGraphics, which needs no
+  permission.
 - [`permissions.rs`](../crates/macos/src/permissions.rs): asks macOS for
   camera, microphone and screen access.
-- [`actor.rs`](../crates/macos/src/actor.rs): the thread-per-recorder pattern,
-  explained in [section 6](#6-threads-who-runs-where).
+- [`actor.rs`](../crates/macos/src/actor.rs): the thread-per-device pattern,
+  explained in [section 7](#7-threads-who-runs-where).
 - [`runloop.rs`](../crates/macos/src/runloop.rs): keeps the CLI's main thread
   servicing macOS events.
 
@@ -289,7 +311,9 @@ would crackle. That's why it only hands buffers to a channel. See
 
 `tinybooth_platform::backend()` returns everything this computer can record:
 `MacBackend` + `AudioBackend` on macOS, `AudioBackend` elsewhere, or
-`FakeBackend` when `TINYBOOTH_FAKE=1` is set.
+`FakeBackend` when `TINYBOOTH_FAKE=1` is set. In fake mode `cam2` is shown
+as yellow and `mic2` as red, so every health colour can be seen without
+hardware.
 
 ### `crates/cli`: the `tinybooth` command
 
@@ -311,7 +335,8 @@ using the system's own web view, and lets its JavaScript call Rust functions.
 - `ui/index.html`, `ui/style.css`, `ui/app.js`: the interface. Plain
   HTML/CSS/JS, no framework, no build step.
 - `src/main.rs`: registers the commands JavaScript can call
-  (`list_devices`, `start_recording`, `stop_recording`, `status`, …). It also
+  (`list_devices`, `select_devices`, `start_recording`, `stop_recording`,
+  `status`, `preview`, `set_previews`, …). It also
   makes sure quitting during a recording finishes the files first.
 - `src/commands.rs`: what those commands do, as plain testable functions.
 - `tauri.conf.json`: window size, app name, bundle settings.
@@ -335,8 +360,11 @@ async fn start_recording(studio: State<'_, SharedStudio>, ids: Vec<String>, fold
     -> CmdResult<String> { ... }
 ```
 
-While recording, the page calls `status` ten times a second to update the
-timer and the level meters.
+While anything is switched on, the page calls `status` about eight times a
+second to update the health lights, level meters and the timer. Each
+camera's status includes a `preview_seq` number; only when it changes does
+the page fetch the new image with `invoke("preview", { id })`, which returns
+a small JPEG as a `data:` URL.
 
 ---
 
@@ -344,29 +372,36 @@ timer and the level meters.
 
 Following one click through the code:
 
+0. **Earlier, when you switched devices on** (`app.js` → `syncSelection()`
+   → `select_devices` → `Studio::select`): each device was **opened**
+   through the backend. On macOS this is where a camera starts, the slowest
+   step, so it's already done by the time you press record. Switching a
+   device off closes it.
 1. **UI** (`app.js` → `start()`): collects the ids of the switched-on
    devices and calls `invoke("start_recording", { ids, folder })`.
 2. **App** (`main.rs`): moves the work to a background thread and calls
    `commands::start_recording`, which looks the ids up with
    `Studio::resolve_ids`.
-3. **Studio** (`studio.rs` → `start`): locks the session slot (so two
-   recordings can't start at once), checks OS permissions for every kind
-   being recorded, and calls `session::start`.
-4. **Session** (`session.rs` → `start` / `open_and_start`):
+3. **Studio** (`studio.rs` → `start`): locks its state (so two recordings
+   can't start at once), checks OS permissions for every kind being
+   recorded, opens any device that isn't open yet (the CLI's case), and
+   hands the open sources to `session::begin`.
+4. **Session** (`session.rs` → `begin`):
    1. creates `~/Movies/Tinybooth/<date_time>/` (never reusing a folder);
-   2. **opens** every recorder through the backend. On macOS this is where a
-      camera is opened, the slowest step;
+   2. notes each source's dropout count so far (to count only this take's);
    3. reads the clock once: **time zero**;
-   4. **starts** every recorder *in parallel*, so they begin as close
-      together as possible;
+   4. **starts recording** every source *in parallel*, so they begin as
+      close together as possible;
    5. if anything failed, stops the ones that started, deletes the empty
-      folder, and returns the error. Nothing half-done is left behind.
-5. **Recording.** Each recorder writes its own file on its own thread. The
-   UI polls `status` for the timer and meters.
-6. **Stop** (`ActiveSession::stop`): stops every recorder in parallel. Each
-   waits until its file is completely written. Then it builds and writes
-   `session.json`. A track that failed is marked with an `error` in the
-   manifest; the other tracks are kept.
+      folder, and hands the (still open) sources back with the error.
+      Nothing half-done is left behind.
+5. **Recording.** Each source writes its own file on its own thread. The
+   UI keeps polling `status` for the timer, meters and health.
+6. **Stop** (`Studio::stop` → `ActiveSession::finish`): stops every source
+   recording, in parallel. Each waits until its file is completely written.
+   Then it builds and writes `session.json`, including any dropouts. A
+   track that failed is marked with an `error`; the other tracks are kept.
+   The devices stay open (`into_sources`), ready for the next take.
 7. **UI** shows the list of saved files and a **Show in Finder** button.
 
 The CLI follows the same path from step 3, starting in `cli/src/lib.rs` →
@@ -379,13 +414,14 @@ The CLI follows the same path from step 3, starting in `cli/src/lib.rs` →
 Separate files are only useful if you can line them up. The approach:
 
 - One **shared clock** (`SharedClock` = `Arc<dyn Clock>`) is handed to every
-  recorder through `RecordContext`.
-- The session reads it once just before starting the recorders. This is
+  source through `RecordContext`.
+- The session reads it once just before starting the recordings. This is
   **time zero**.
-- Each recorder reads the same clock **the moment its first media actually
+- Each source reads the same clock **the moment its first media actually
   arrives**:
-  - microphones: in the first audio callback, minus the capture latency cpal
-    reports (accurate to well under a millisecond);
+  - microphones: the first audio buffer after recording starts is stamped
+    with its capture time (callback time minus the latency cpal reports),
+    accurate to well under a millisecond;
   - cameras: in AVFoundation's "did start recording" callback (accurate to
     about one frame);
   - screens: in ScreenCaptureKit's "did start recording" callback.
@@ -400,24 +436,91 @@ interface for long sessions.
 
 ---
 
-## 6. Threads: who runs where
+## 6. Health and previews
+
+### The health light
+
+Every open source owns a `HealthMeter`
+([`health.rs`](../crates/core/src/health.rs)). The capture code calls cheap,
+lock-free methods on it as data arrives:
+
+| Call | Made by | When |
+|---|---|---|
+| `frames(n)` | camera frame delegate, audio callback | every frame / audio buffer |
+| `add_bytes(n)` / `set_bytes(n)` | audio callback / camera + screen actors | per buffer / every 250 ms (file size) |
+| `dropped(gap)` | `GapDetector` | a timestamp jumped further than expected |
+| `set_backlog(n)` | mic thread | buffers waiting to be written to disk |
+| `fail(msg)` | error callbacks, actors | device error, camera stopped, disk error |
+
+`snapshot()` turns those counters into a `Health` (level, frames per second,
+bits per second, dropouts, a reason), using the rules in `classify`:
+
+- **red** (`Dropping`): an error, a gap in the last 3 s, or no data for 2 s;
+- **yellow** (`Struggling`): disk backlog over 50 buffers, rate below 90 %
+  of expected, or a gap in the last 10 s;
+- **green** (`Good`) otherwise; grey (`Unknown`) for the first second, while
+  there isn't enough data to measure a rate.
+
+**Finding lost data.** Every frame and audio buffer carries the time it was
+captured. `GapDetector` remembers where the last one ended; if the next one
+starts noticeably later, data went missing in between (USB bandwidth, an
+overloaded system). For audio the tolerance is 4 ms. For video it's 2.5
+frames, so a camera that halves its frame rate in dim light shows *yellow*
+("running slow") rather than *red*: nothing is lost, it's just slower.
+
+When a recording stops, the session subtracts the counts noted at the start,
+and writes the dropouts that happened *during the take* into
+`session.json` (`dropouts`, `lost_ms`).
+
+### Previews
+
+```
+camera ─► AVCaptureSession ─┬─► movie output ─► hardware H.264 ─► cam0.mov   (untouched)
+                            └─► data output, scaled to 320 px in hardware
+                                  │  (alwaysDiscardsLateVideoFrames = true)
+                                  ▼
+                       VideoFrameDelegate (macOS dispatch queue)
+                         • count the frame, check for gaps    → HealthMeter
+                         • every 125 ms (250 ms when recording):
+                           BGRA → JPEG (~10 KB)               → PreviewSlot
+```
+
+Why this can't hurt the recording: the recording path never passes through
+Rust; the preview copy is ~1/36 the size of a 1080p frame and scaled by the
+hardware; and with *discard late frames* macOS skips preview frames if the
+delegate is ever slow, rather than queueing them. Only the preview misses
+frames. (Those skipped frames still count as captured for health, because
+they did reach the recording.) Previews can also be switched off entirely
+(`Studio::set_previews(false)`); the CLI never makes them.
+
+---
+
+## 7. Threads: who runs where
 
 ```
 main thread        CLI: services the macOS run loop (permission prompts arrive here)
                    App: Tauri's event loop / UI
 worker thread      CLI: runs the command; App: Tauri's blocking pool runs commands
-per camera/screen  an "actor" thread owning that device's Apple objects
-per microphone     cpal's real-time callback thread  +  a WAV writer thread
+per camera/screen  an "actor" thread owning that device's Apple objects;
+                   it also wakes every 250 ms to update health (file size, errors)
+per camera         a dispatch queue running the video-frame delegate (health, preview)
+per microphone     cpal's real-time callback thread  +  a mic thread (writes WAV)
 macOS queues       delegate callbacks ("did start", "did finish") from AVFoundation
                    and ScreenCaptureKit, which signal the actor through RecState
 ```
 
 **Why an actor thread per camera?** Apple's capture objects aren't safe to use
 from several threads, and Rust marks them as such (they're not `Send`). So
-[`actor.rs`](../crates/macos/src/actor.rs) creates each recorder's objects on a
+[`actor.rs`](../crates/macos/src/actor.rs) creates each device's objects on a
 dedicated thread and keeps them there for their whole life. The rest of the
 program sends that thread `Start` / `Stop` messages over a channel and waits
-for the reply. To the session it looks like any other `Recorder`.
+for the reply. To the session it looks like any other `Source`. Health and
+previews skip the actor: they live in a `HealthMeter` / `PreviewSlot` that
+any thread can read at any time.
+
+**The UI never waits.** `Studio::status` and `Studio::preview` use
+`try_lock`: if the studio is busy (say, opening a camera, which takes a
+second), they answer "busy" immediately instead of freezing the window.
 
 **How delegate callbacks get back to us.** Apple calls our `define_class!`
 delegate on its own queue. The delegate records the event in a `RecState`
@@ -426,7 +529,7 @@ delegate on its own queue. The delegate records the event in a `RecState`
 
 ---
 
-## 7. Files and crash safety
+## 8. Files and crash safety
 
 | Track | Container / codec | Crash behaviour |
 |---|---|---|
@@ -444,16 +547,18 @@ RF64 support is on the roadmap.
 
 ---
 
-## 8. How it's tested
+## 9. How it's tested
 
 | Layer | How | Where |
 |---|---|---|
-| Core logic | Unit tests with `FakeBackend` and `ManualClock`: exact timings, injected failures (open/start/stop), cleanup, threading | `crates/core/src/*.rs` |
+| Core logic | Unit tests with `FakeBackend` and `ManualClock`: exact timings, injected failures (open/start/stop), cleanup, re-recording without reopening, threading | `crates/core/src/*.rs` |
+| Health rules | Every traffic-light rule, gap detection, rate/bitrate windows, a drop turning red → yellow → green over time | `crates/core/src/health.rs`, `crates/macos/src/camera.rs` |
+| Previews | Valid JPEGs from padded/unpadded buffers, size limits, rate limiting | `crates/core/src/preview.rs`, `crates/macos/src/camera.rs` |
 | Audio file writing | Writes real WAV files to temp folders and reads them back, including a simulated crash | `crates/audio/src/wav.rs` |
 | macOS plumbing | Actor message passing, delegate state, 4K scaling, display listing | `crates/macos/src/*.rs` |
 | CLI text | Exact expected output for each piece of text | `crates/cli/src/ui.rs` |
 | CLI end-to-end | Runs the real `tinybooth` binary with `TINYBOOTH_FAKE=1` | `crates/cli/tests/cli.rs` |
-| App commands | Start/stop round trip, error messages | `app/src/commands.rs` |
+| App commands | Start/stop round trip, selecting devices, previews as `data:` URLs, error messages | `app/src/commands.rs` |
 | Real hardware | `#[ignore]` tests listing real cameras/mics | `cargo test -- --ignored` |
 | UI visuals | Browser preview with a mock bridge | `tools/preview-ui.sh` |
 
@@ -462,7 +567,7 @@ can be tested without hardware.
 
 ---
 
-## 9. Common changes, step by step
+## 10. Common changes, step by step
 
 ### Adding a CLI option
 
@@ -492,7 +597,8 @@ Say, Windows cameras:
 1. Create `crates/windows/` (copy `crates/macos/Cargo.toml` as a starting
    point) and put the Windows dependencies under
    `[target.'cfg(target_os = "windows")'.dependencies]`.
-2. Implement `Backend` (`devices`, `open`) and `Recorder` (`start`, `stop`).
+2. Implement `Backend` (`devices`, `open`) and `Source` (`start_recording`,
+   `stop_recording`, and ideally `health` via a `HealthMeter`).
    The actor pattern from `crates/macos/src/actor.rs` works the same way for
    Media Foundation objects.
 3. Read the shared clock (`ctx.clock.now()`) when the first frame arrives and
@@ -502,20 +608,25 @@ Say, Windows cameras:
 
 The core, CLI and app need no changes. Run the core's tests to check your
 understanding of the contract: `session.rs` tests describe exactly how
-recorders are expected to behave.
+sources are expected to behave.
 
 ---
 
-## 10. Glossary
+## 11. Glossary
 
 - **Backend**: code that knows how to list and record one family of devices
   on one platform.
-- **Recorder**: one running capture of one device into one file.
+- **Source**: one open device. It can record into a file any number of
+  times; dropping it closes the device.
+- **Armed**: switched on in the app, so open (live preview and health) but
+  not necessarily recording.
+- **Health**: green / yellow / red: is the device's data arriving on time?
+- **Dropout**: a gap where data from a device went missing.
 - **Session**: one press of record: a folder, several tracks, a manifest.
 - **Track**: one device's file within a session.
 - **Manifest**: `session.json`, describing the session's tracks and offsets.
-- **Studio**: the object the CLI and app talk to; owns the backend and the
-  current session.
+- **Studio**: the object the CLI and app talk to; owns the backend, the
+  switched-on devices and the current session.
 - **Selector**: a parsed source choice like `cam:0` or `mic:shure`.
 - **Actor**: a thread that owns some objects exclusively and is controlled
   by messages.

@@ -1,21 +1,33 @@
 //! [`Studio`]: the recording desk shared by the CLI and the desktop app.
 //!
-//! It wraps a [`Backend`] and at most one running session behind a `Mutex`,
-//! so it can be called safely from any thread (the app's UI calls arrive on
-//! different threads). It also checks OS permissions before recording.
+//! It owns a [`Backend`], the devices that are currently switched on
+//! ("armed"), and at most one running session, all behind a `Mutex` so it
+//! can be called from any thread.
+//!
+//! * The app calls [`Studio::select`] whenever you switch a device on or off.
+//!   Switched-on devices are opened right away, so their preview, level meter
+//!   and health light are live. Switched-off devices are closed.
+//! * [`Studio::start`] records the switched-on devices (opening any that
+//!   aren't open yet, e.g. from the CLI). They are not reopened, so there is
+//!   no gap or flicker when recording begins.
+//! * [`Studio::stop`] finishes the files; the devices stay open for the next
+//!   take.
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, TryLockError};
 
 use serde::Serialize;
 
-use crate::backend::{Backend, Permission};
+use crate::backend::{Backend, Permission, RecordContext, Source};
 use crate::clock::{MonotonicClock, SharedClock};
 use crate::device::{DeviceInfo, DeviceKind, assign_indices};
 use crate::error::{Error, Result};
+use crate::health::Health;
 use crate::level::meter_fraction;
+use crate::preview::Preview;
 use crate::selection::{self, Selector};
-use crate::session::{self, ActiveSession, SessionReport};
+use crate::session::{self, ActiveSession, Opened, SessionReport};
 
 /// Snapshot of what's happening, for status displays.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -23,24 +35,54 @@ pub struct Status {
     pub recording: bool,
     pub elapsed_ms: u64,
     pub dir: Option<PathBuf>,
-    pub tracks: Vec<TrackLevel>,
+    /// One entry per switched-on device.
+    pub tracks: Vec<TrackStatus>,
+    /// True if the studio was busy (opening devices) and couldn't answer;
+    /// the other fields are empty then. Just ask again.
+    pub busy: bool,
 }
 
-/// One track in a [`Status`].
+/// One switched-on device in a [`Status`].
 #[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct TrackLevel {
+pub struct TrackStatus {
+    pub id: String,
     pub label: String,
     pub kind: DeviceKind,
     pub name: String,
     /// How full the level meter should be (`0.0..=1.0`); `None` for video.
     pub meter: Option<f32>,
+    pub health: Health,
+    /// Sequence number of the newest preview image, if there is one.
+    pub preview_seq: Option<u64>,
+}
+
+impl TrackStatus {
+    fn of(device: &DeviceInfo, source: &dyn Source) -> Self {
+        TrackStatus {
+            id: device.id.clone(),
+            label: device.label(),
+            kind: device.kind,
+            name: device.name.clone(),
+            meter: source.level().map(meter_fraction),
+            health: source.health(),
+            preview_seq: source.preview_seq(),
+        }
+    }
+}
+
+#[derive(Default)]
+struct State {
+    /// Open devices not currently recording.
+    armed: Vec<Opened>,
+    session: Option<ActiveSession>,
 }
 
 /// See the [module docs](self).
 pub struct Studio {
     backend: Box<dyn Backend>,
     clock: SharedClock,
-    active: Mutex<Option<ActiveSession>>,
+    previews: AtomicBool,
+    state: Mutex<State>,
 }
 
 impl Studio {
@@ -53,12 +95,27 @@ impl Studio {
         Studio {
             backend,
             clock,
-            active: Mutex::new(None),
+            previews: AtomicBool::new(false),
+            state: Mutex::new(State::default()),
         }
+    }
+
+    /// Make preview images for cameras (the app turns this on).
+    pub fn with_previews(self, on: bool) -> Self {
+        self.previews.store(on, Ordering::Relaxed);
+        self
     }
 
     pub fn backend(&self) -> &dyn Backend {
         self.backend.as_ref()
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn context(&self) -> RecordContext {
+        RecordContext::new(self.clock.clone()).with_previews(self.previews.load(Ordering::Relaxed))
     }
 
     /// Connected devices, grouped by kind and numbered.
@@ -73,9 +130,6 @@ impl Studio {
 
     /// Look up devices by their backend ids (what the app sends).
     pub fn resolve_ids(&self, ids: &[String]) -> Result<Vec<DeviceInfo>> {
-        if ids.is_empty() {
-            return Err(Error::NothingSelected);
-        }
         let devices = self.devices()?;
         ids.iter()
             .map(|id| {
@@ -88,80 +142,218 @@ impl Studio {
             .collect()
     }
 
-    /// Make sure the OS allows recording every kind in `devices`, asking the
-    /// user if they haven't decided yet.
+    /// Make sure the OS allows using `kind`, asking the user if they haven't
+    /// decided yet.
+    pub fn ensure_permission(&self, kind: DeviceKind) -> Result<()> {
+        let mut state = self.backend.permission(kind);
+        if state == Permission::NotDetermined {
+            state = self.backend.request_permission(kind);
+        }
+        if state.is_granted() {
+            return Ok(());
+        }
+        Err(Error::PermissionDenied {
+            kind,
+            state: match state {
+                Permission::Restricted => "restricted".into(),
+                Permission::NotDetermined => "not granted yet".into(),
+                _ => "denied".into(),
+            },
+            hint: permission_hint(kind),
+        })
+    }
+
+    /// [`Studio::ensure_permission`] for every kind in `devices`.
     pub fn ensure_permissions(&self, devices: &[DeviceInfo]) -> Result<()> {
         let mut kinds: Vec<DeviceKind> = devices.iter().map(|d| d.kind).collect();
         kinds.sort();
         kinds.dedup();
-        for kind in kinds {
-            let mut state = self.backend.permission(kind);
-            if state == Permission::NotDetermined {
-                state = self.backend.request_permission(kind);
-            }
-            if !state.is_granted() {
-                return Err(Error::PermissionDenied {
-                    kind,
-                    state: match state {
-                        Permission::Restricted => "restricted".into(),
-                        Permission::NotDetermined => "not granted yet".into(),
-                        _ => "denied".into(),
-                    },
-                    hint: permission_hint(kind),
-                });
-            }
-        }
-        Ok(())
+        kinds.into_iter().try_for_each(|k| self.ensure_permission(k))
     }
 
-    /// Start recording `devices` into a new folder under `root`.
-    /// Returns the session folder.
+    /// Switch on exactly `devices`: open the new ones, close the others.
+    ///
+    /// Returns one error per device that couldn't be opened; the rest are
+    /// switched on regardless. Not allowed while recording.
+    pub fn select(&self, devices: &[DeviceInfo]) -> Result<Vec<Error>> {
+        let mut state = self.lock();
+        if state.session.is_some() {
+            return Err(Error::AlreadyRecording);
+        }
+        Ok(self.arm(&mut state, devices))
+    }
+
+    fn arm(&self, state: &mut State, devices: &[DeviceInfo]) -> Vec<Error> {
+        let mut problems = Vec::new();
+
+        // Close what's no longer wanted (dropping a source closes it).
+        state
+            .armed
+            .retain(|(d, _)| devices.iter().any(|w| w.id == d.id && w.kind == d.kind));
+
+        // Check permissions once per kind, then open what's missing in parallel.
+        let mut to_open: Vec<DeviceInfo> = Vec::new();
+        let mut denied: Vec<DeviceKind> = Vec::new();
+        for device in devices {
+            let already = state
+                .armed
+                .iter()
+                .any(|(d, _)| d.id == device.id && d.kind == device.kind);
+            if already || denied.contains(&device.kind) {
+                continue;
+            }
+            if let Err(e) = self.ensure_permission(device.kind) {
+                denied.push(device.kind);
+                problems.push(e);
+                continue;
+            }
+            to_open.push(device.clone());
+        }
+        for result in session::open_each(self.backend.as_ref(), &to_open, &self.context()) {
+            match result {
+                Ok(opened) => state.armed.push(opened),
+                Err(e) => problems.push(e),
+            }
+        }
+
+        // Keep the caller's order (and its numbering).
+        let mut ordered = Vec::with_capacity(state.armed.len());
+        for device in devices {
+            if let Some(pos) = state
+                .armed
+                .iter()
+                .position(|(d, _)| d.id == device.id && d.kind == device.kind)
+            {
+                let (_, source) = state.armed.swap_remove(pos);
+                ordered.push((device.clone(), source));
+            }
+        }
+        state.armed = ordered;
+        problems
+    }
+
+    /// Record `devices` into a new folder under `root`. Devices already
+    /// switched on are reused; others are opened; any other switched-on
+    /// devices are switched off. Returns the session folder.
     pub fn start(&self, devices: &[DeviceInfo], root: &Path) -> Result<PathBuf> {
-        let mut active = self.active.lock().unwrap_or_else(|p| p.into_inner());
-        if active.is_some() {
+        if devices.is_empty() {
+            return Err(Error::NothingSelected);
+        }
+        let mut state = self.lock();
+        if state.session.is_some() {
             return Err(Error::AlreadyRecording);
         }
         self.ensure_permissions(devices)?;
-        let session = session::start(self.backend.as_ref(), devices, root, self.clock.clone())?;
-        let dir = session.dir().to_path_buf();
-        *active = Some(session);
-        Ok(dir)
+        if let Some(problem) = self.arm(&mut state, devices).into_iter().next() {
+            return Err(problem);
+        }
+        let sources = std::mem::take(&mut state.armed);
+        match session::begin(sources, root, self.clock.clone()) {
+            Ok(session) => {
+                let dir = session.dir().to_path_buf();
+                state.session = Some(session);
+                Ok(dir)
+            }
+            Err((error, sources)) => {
+                state.armed = sources;
+                Err(error)
+            }
+        }
     }
 
-    /// Stop the running session.
+    /// Stop the running session. The devices stay switched on.
     pub fn stop(&self) -> Result<SessionReport> {
-        let session = self
-            .active
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .take()
-            .ok_or(Error::NotRecording)?;
-        session.stop()
+        let mut state = self.lock();
+        let mut session = state.session.take().ok_or(Error::NotRecording)?;
+        let report = session.finish();
+        state.armed = session.into_sources();
+        report
+    }
+
+    /// Switch every device off (closing cameras and microphones).
+    pub fn release(&self) {
+        let mut state = self.lock();
+        if state.session.is_none() {
+            state.armed.clear();
+        }
     }
 
     pub fn is_recording(&self) -> bool {
-        self.active.lock().map(|a| a.is_some()).unwrap_or(false)
+        self.lock().session.is_some()
     }
 
-    /// What's happening right now, including fresh audio levels.
+    /// Turn preview images on or off for every open camera.
+    pub fn set_previews(&self, on: bool) {
+        self.previews.store(on, Ordering::Relaxed);
+        let state = self.lock();
+        for (_, source) in &state.armed {
+            source.set_previews(on);
+        }
+        if let Some(session) = &state.session {
+            for track in session.tracks() {
+                track.source().set_previews(on);
+            }
+        }
+    }
+
+    /// The newest preview image of a switched-on device. Never waits: returns
+    /// `None` if the studio is busy opening devices.
+    pub fn preview(&self, id: &str) -> Option<Preview> {
+        let state = match self.state.try_lock() {
+            Ok(state) => state,
+            Err(TryLockError::Poisoned(p)) => p.into_inner(),
+            Err(TryLockError::WouldBlock) => return None,
+        };
+        let from_session = state
+            .session
+            .iter()
+            .flat_map(|s| s.tracks())
+            .find(|t| t.device.id == id)
+            .and_then(|t| t.source().preview());
+        from_session.or_else(|| {
+            state
+                .armed
+                .iter()
+                .find(|(d, _)| d.id == id)
+                .and_then(|(_, s)| s.preview())
+        })
+    }
+
+    /// What's happening right now: recording state, and the level, health and
+    /// preview number of every switched-on device.
+    ///
+    /// Never waits: if the studio is busy opening devices, it returns a
+    /// [`Status`] with `busy: true` straight away.
     pub fn status(&self) -> Status {
-        let active = self.active.lock().unwrap_or_else(|p| p.into_inner());
-        match active.as_ref() {
-            None => Status::default(),
+        let state = match self.state.try_lock() {
+            Ok(state) => state,
+            Err(TryLockError::Poisoned(p)) => p.into_inner(),
+            Err(TryLockError::WouldBlock) => {
+                return Status {
+                    busy: true,
+                    ..Status::default()
+                };
+            }
+        };
+        match state.session.as_ref() {
+            None => Status {
+                tracks: state
+                    .armed
+                    .iter()
+                    .map(|(d, s)| TrackStatus::of(d, s.as_ref()))
+                    .collect(),
+                ..Status::default()
+            },
             Some(session) => Status {
                 recording: true,
                 elapsed_ms: session.elapsed().as_millis() as u64,
                 dir: Some(session.dir().to_path_buf()),
                 tracks: session
-                    .levels()
-                    .into_iter()
-                    .map(|(device, level)| TrackLevel {
-                        label: device.label(),
-                        kind: device.kind,
-                        name: device.name.clone(),
-                        meter: level.map(meter_fraction),
-                    })
+                    .tracks()
+                    .iter()
+                    .map(|t| TrackStatus::of(&t.device, t.source()))
                     .collect(),
+                busy: false,
             },
         }
     }
@@ -209,9 +401,18 @@ mod tests {
     use super::*;
     use crate::clock::ManualClock;
     use crate::fake::FakeBackend;
+    use crate::health::HealthLevel;
 
     fn studio() -> Studio {
         Studio::new(Box::new(FakeBackend::demo()))
+    }
+
+    fn ids(studio: &Studio, labels: &[&str]) -> Vec<DeviceInfo> {
+        let all = studio.devices().unwrap();
+        labels
+            .iter()
+            .map(|l| all.iter().find(|d| d.label() == *l).unwrap().clone())
+            .collect()
     }
 
     #[test]
@@ -243,25 +444,87 @@ mod tests {
         assert_eq!(status.elapsed_ms, 1234);
         assert_eq!(status.dir.as_deref(), Some(dir.as_path()));
         assert_eq!(status.tracks.len(), 6);
-        assert!(
-            status
-                .tracks
-                .iter()
-                .filter(|t| t.kind == DeviceKind::Camera)
-                .all(|t| t.meter.is_none())
-        );
-        assert!(
-            status
-                .tracks
-                .iter()
-                .filter(|t| t.kind == DeviceKind::Microphone)
-                .all(|t| t.meter.is_some())
-        );
+        let cams = status.tracks.iter().filter(|t| t.kind == DeviceKind::Camera);
+        assert!(cams.clone().all(|t| t.meter.is_none()));
+        assert!(cams.clone().all(|t| t.health.level == HealthLevel::Good));
+        let mics = status.tracks.iter().filter(|t| t.kind == DeviceKind::Microphone);
+        assert!(mics.clone().all(|t| t.meter.is_some()));
 
         let report = studio.stop().unwrap();
         assert_eq!(report.dir, dir);
         assert!(!studio.is_recording());
-        assert_eq!(studio.status(), Status::default());
+        assert_eq!(studio.status().tracks.len(), 6, "devices stay on after stopping");
+    }
+
+    #[test]
+    fn selecting_opens_and_closes_devices() {
+        let backend = FakeBackend::demo();
+        let log = backend.log();
+        let studio = Studio::new(Box::new(backend));
+
+        assert!(
+            studio
+                .select(&ids(&studio, &["cam0", "mic1"]))
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            log.events(),
+            ["open fake-cam-0", "open fake-mic-1"].map(String::from).to_vec()
+        );
+        let labels: Vec<_> = studio.status().tracks.iter().map(|t| t.label.clone()).collect();
+        assert_eq!(labels, ["cam0", "mic1"]);
+
+        // Switch cam0 off and cam2 on: only those two change.
+        studio.select(&ids(&studio, &["mic1", "cam2"])).unwrap();
+        assert_eq!(log.count("open"), 3);
+        assert_eq!(log.events().last().unwrap(), "open fake-cam-2");
+        assert!(log.events().contains(&"close fake-cam-0".to_string()));
+        let labels: Vec<_> = studio.status().tracks.iter().map(|t| t.label.clone()).collect();
+        assert_eq!(labels, ["mic1", "cam2"], "caller's order is kept");
+
+        studio.release();
+        assert!(studio.status().tracks.is_empty());
+        assert_eq!(log.count("close"), 3);
+    }
+
+    #[test]
+    fn recording_reuses_open_devices_without_reopening() {
+        let backend = FakeBackend::demo();
+        let log = backend.log();
+        let studio = Studio::new(Box::new(backend));
+        let root = tempfile::tempdir().unwrap();
+        let devices = ids(&studio, &["cam0", "cam1", "mic0"]);
+
+        studio.select(&devices).unwrap();
+        studio.start(&devices, root.path()).unwrap();
+        studio.stop().unwrap();
+        studio.start(&devices, root.path()).unwrap();
+        studio.stop().unwrap();
+
+        assert_eq!(log.count("open"), 3, "opened once, recorded twice");
+        assert_eq!(log.count("start"), 6);
+        assert_eq!(log.count("close"), 0);
+    }
+
+    #[test]
+    fn one_broken_device_doesnt_block_the_others() {
+        let studio = Studio::new(Box::new(FakeBackend::demo().failing_open("fake-cam-1")));
+        let problems = studio.select(&ids(&studio, &["cam0", "cam1", "cam2"])).unwrap();
+        assert_eq!(problems.len(), 1);
+        assert!(problems[0].to_string().contains("cam1"));
+        assert_eq!(studio.status().tracks.len(), 2);
+    }
+
+    #[test]
+    fn cannot_change_selection_while_recording() {
+        let studio = studio();
+        let root = tempfile::tempdir().unwrap();
+        studio.start(&ids(&studio, &["mic0"]), root.path()).unwrap();
+        assert!(matches!(studio.select(&[]), Err(Error::AlreadyRecording)));
+        studio.release(); // ignored while recording
+        assert_eq!(studio.status().tracks.len(), 1);
+        studio.stop().unwrap();
     }
 
     #[test]
@@ -269,24 +532,29 @@ mod tests {
         let studio = studio();
         let root = tempfile::tempdir().unwrap();
         assert!(matches!(studio.stop(), Err(Error::NotRecording)));
-        let devices = studio.resolve(&["mic:0".parse().unwrap()]).unwrap();
+        let devices = ids(&studio, &["mic0"]);
         studio.start(&devices, root.path()).unwrap();
         assert!(matches!(
             studio.start(&devices, root.path()),
             Err(Error::AlreadyRecording)
         ));
         studio.stop().unwrap();
+        assert!(matches!(
+            studio.start(&[], root.path()),
+            Err(Error::NothingSelected)
+        ));
     }
 
     #[test]
-    fn failed_start_leaves_studio_idle() {
+    fn failed_start_leaves_studio_idle_with_devices_on() {
         let studio = Studio::new(Box::new(FakeBackend::demo().failing_start("fake-cam-0")));
         let root = tempfile::tempdir().unwrap();
         let devices = studio.devices().unwrap();
         assert!(studio.start(&devices, root.path()).is_err());
         assert!(!studio.is_recording());
+        assert_eq!(studio.status().tracks.len(), 7, "devices handed back");
         // ... and can be used again afterwards.
-        let mic = studio.resolve(&["mic:0".parse().unwrap()]).unwrap();
+        let mic = ids(&studio, &["mic0"]);
         studio.start(&mic, root.path()).unwrap();
         studio.stop().unwrap();
     }
@@ -295,7 +563,7 @@ mod tests {
     fn denied_permission_explains_how_to_fix_it() {
         let studio = Studio::new(Box::new(FakeBackend::demo().with_permission(Permission::Denied)));
         let root = tempfile::tempdir().unwrap();
-        let devices = studio.resolve(&["cam:0".parse().unwrap()]).unwrap();
+        let devices = ids(&studio, &["cam0"]);
         let err = studio.start(&devices, root.path()).unwrap_err();
         let msg = err.to_string();
         assert!(matches!(
@@ -311,6 +579,53 @@ mod tests {
             root.path().read_dir().unwrap().next().is_none(),
             "no folder created"
         );
+
+        let problems = studio.select(&devices).unwrap();
+        assert!(matches!(problems[0], Error::PermissionDenied { .. }));
+    }
+
+    #[test]
+    fn previews_only_for_switched_on_cameras_when_enabled() {
+        let studio = Studio::new(Box::new(FakeBackend::demo())).with_previews(true);
+        studio.select(&ids(&studio, &["cam1", "mic0"])).unwrap();
+        let status = studio.status();
+        assert!(status.tracks[0].preview_seq.is_some(), "camera has a preview");
+        assert!(status.tracks[1].preview_seq.is_none(), "microphone doesn't");
+        let jpeg = studio.preview("fake-cam-1").unwrap().jpeg;
+        assert_eq!(&jpeg[..2], &[0xFF, 0xD8]);
+        assert!(studio.preview("fake-cam-0").is_none(), "switched-off camera");
+
+        studio.set_previews(false);
+        assert!(studio.preview("fake-cam-1").is_none());
+        studio.set_previews(true);
+        assert!(studio.preview("fake-cam-1").is_some());
+
+        // Previews are off by default (the CLI doesn't need them).
+        let cli = Studio::new(Box::new(FakeBackend::demo()));
+        cli.select(&ids(&cli, &["cam0"])).unwrap();
+        assert!(cli.status().tracks[0].preview_seq.is_none());
+    }
+
+    #[test]
+    fn status_reports_health() {
+        let studio = Studio::new(Box::new(
+            FakeBackend::demo()
+                .with_health("fake-cam-1", HealthLevel::Struggling)
+                .with_health("fake-mic-2", HealthLevel::Dropping),
+        ));
+        studio.select(&ids(&studio, &["cam0", "cam1", "mic2"])).unwrap();
+        let levels: Vec<HealthLevel> = studio.status().tracks.iter().map(|t| t.health.level).collect();
+        assert_eq!(
+            levels,
+            [HealthLevel::Good, HealthLevel::Struggling, HealthLevel::Dropping]
+        );
+    }
+
+    #[test]
+    fn status_never_waits_for_a_busy_studio() {
+        let studio = studio();
+        let _held = studio.state.lock().unwrap();
+        assert!(studio.status().busy);
     }
 
     #[test]
@@ -324,7 +639,6 @@ mod tests {
             ["mic2", "cam0"]
         );
         assert!(studio.resolve_ids(&["gone".into()]).is_err());
-        assert!(matches!(studio.resolve_ids(&[]), Err(Error::NothingSelected)));
     }
 
     #[test]
@@ -336,7 +650,15 @@ mod tests {
         let readers: Vec<_> = (0..8)
             .map(|_| {
                 let s = studio.clone();
-                std::thread::spawn(move || s.status().recording)
+                // Another reader may hold the lock for a moment: ask again.
+                std::thread::spawn(move || {
+                    loop {
+                        let status = s.status();
+                        if !status.busy {
+                            break status.recording;
+                        }
+                    }
+                })
             })
             .collect();
         assert!(readers.into_iter().all(|h| h.join().unwrap()));

@@ -8,8 +8,12 @@
 //! Listing displays uses CoreGraphics, which needs no permission, so
 //! `tinybooth devices` always shows your screens. Recording needs the
 //! "Screen & System Audio Recording" permission and macOS 15 or newer.
+//!
+//! Switching a screen on only checks that it can be captured; the capture
+//! stream itself is built when recording starts (a screen has no preview).
+//! Its health light shows the bit rate written to disk and any error.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
@@ -28,7 +32,10 @@ use objc2_screen_capture_kit::{
     SCContentFilter, SCDisplay, SCRecordingOutput, SCRecordingOutputConfiguration, SCRecordingOutputDelegate,
     SCShareableContent, SCStream, SCStreamConfiguration,
 };
-use tinybooth_core::{DeviceInfo, DeviceKind, Error, RecordContext, Recorder, Result, TrackStats};
+use tinybooth_core::{
+    DeviceInfo, DeviceKind, Error, HealthMeter, PreviewSlot, RecordContext, Result, SharedClock, Source,
+    TrackStats,
+};
 
 use crate::actor::{self, Capture};
 use crate::util::{AssertSend, RecState, describe};
@@ -87,7 +94,8 @@ fn pixel_size(id: CGDirectDisplayID) -> Option<(usize, usize)> {
     ))
 }
 
-pub fn open(device: &DeviceInfo, path: &Path, ctx: &RecordContext) -> Result<Box<dyn Recorder>> {
+/// Open a screen: checks it can be captured; recording starts later.
+pub fn open(device: &DeviceInfo, ctx: &RecordContext) -> Result<Box<dyn Source>> {
     if AnyClass::get(c"SCRecordingOutput").is_none() {
         return Err(Error::device(
             device,
@@ -98,13 +106,23 @@ pub fn open(device: &DeviceInfo, path: &Path, ctx: &RecordContext) -> Result<Box
         .id
         .parse()
         .map_err(|_| Error::device(device, "invalid display id"))?;
+    let health = HealthMeter::new(ctx.clock.clone());
     let device_for_thread = device.clone();
-    let path = path.to_path_buf();
-    let state = Arc::new(RecState::new(ctx.clock.clone()));
-    let recorder = actor::spawn(device, move || {
-        ScreenCapture::new(device_for_thread, display_id, &path, state)
+    let clock = ctx.clock.clone();
+    let meter = health.clone();
+    let source = actor::spawn(device, health, PreviewSlot::new(), move || {
+        // Fails early (when switched on) if permission is missing or the
+        // display is gone, rather than when recording starts.
+        find_display(display_id).map_err(|e| Error::device(&device_for_thread, e))?;
+        Ok(ScreenCapture {
+            device: device_for_thread,
+            display_id,
+            clock,
+            health: meter,
+            take: None,
+        })
     })?;
-    Ok(Box::new(recorder))
+    Ok(Box::new(source))
 }
 
 define_class!(
@@ -188,26 +206,35 @@ fn wait_for_completion(
 
 struct ScreenCapture {
     device: DeviceInfo,
+    display_id: CGDirectDisplayID,
+    clock: SharedClock,
+    health: HealthMeter,
+    take: Option<Take>,
+}
+
+/// One screen recording in progress.
+struct Take {
     stream: Retained<SCStream>,
     // Kept alive for the duration of the recording.
     _output: Retained<SCRecordingOutput>,
     _delegate: Retained<ScreenRecordingDelegate>,
     state: Arc<RecState>,
+    path: PathBuf,
     resolution: String,
 }
 
-impl ScreenCapture {
+impl Take {
     fn new(
-        device: DeviceInfo,
+        device: &DeviceInfo,
         display_id: CGDirectDisplayID,
         path: &Path,
         state: Arc<RecState>,
     ) -> Result<Self> {
-        let display = find_display(display_id).map_err(|e| Error::device(&device, e))?;
+        let display = find_display(display_id).map_err(|e| Error::device(device, e))?;
         let (width, height) = fit_within(pixel_size(display_id).unwrap_or((1920, 1080)), MAX_SIZE);
         let path_str = path
             .to_str()
-            .ok_or_else(|| Error::device(&device, "output path is not valid UTF-8"))?;
+            .ok_or_else(|| Error::device(device, "output path is not valid UTF-8"))?;
 
         // SAFETY: standard ScreenCaptureKit setup, all on this (the actor) thread.
         unsafe {
@@ -243,14 +270,14 @@ impl ScreenCapture {
                 SCStream::initWithFilter_configuration_delegate(SCStream::alloc(), &filter, &config, None);
             stream
                 .addRecordingOutput_error(&output)
-                .map_err(|e| Error::device(&device, format!("cannot record screen: {}", describe(&e))))?;
+                .map_err(|e| Error::device(device, format!("cannot record screen: {}", describe(&e))))?;
 
-            Ok(ScreenCapture {
-                device,
+            Ok(Take {
                 stream,
                 _output: output,
                 _delegate: delegate,
                 state,
+                path: path.to_path_buf(),
                 resolution: format!("{width}x{height}"),
             })
         }
@@ -258,39 +285,54 @@ impl ScreenCapture {
 }
 
 impl Capture for ScreenCapture {
-    fn start(&mut self) -> Result<()> {
-        let stream = &self.stream;
+    fn start_recording(&mut self, path: &Path) -> Result<()> {
+        let state = Arc::new(RecState::new(self.clock.clone()));
+        let take = Take::new(&self.device, self.display_id, path, state.clone())?;
+        let stream = &take.stream;
         // SAFETY: stream is owned by this thread.
         wait_for_completion(|h| unsafe { stream.startCaptureWithCompletionHandler(Some(h)) })
             .map_err(|e| Error::device(&self.device, format!("cannot start screen capture: {e}")))?;
-        let events = self
-            .state
-            .wait(TIMEOUT, |e| e.started.is_some() || e.finished.is_some());
+        let events = state.wait(TIMEOUT, |e| e.started.is_some() || e.finished.is_some());
         if let Some(Some(error)) = events.finished {
             return Err(Error::device(&self.device, error));
         }
+        self.take = Some(take);
         Ok(())
     }
 
-    fn stop(&mut self) -> Result<TrackStats> {
-        let stopped_at = self.state.now();
-        let stream = &self.stream;
+    fn stop_recording(&mut self) -> Result<TrackStats> {
+        let Some(take) = self.take.take() else {
+            return Ok(TrackStats::default());
+        };
+        let stopped_at = take.state.now();
+        let stream = &take.stream;
         // SAFETY: stream is owned by this thread.
         let stop_result =
             wait_for_completion(|h| unsafe { stream.stopCaptureWithCompletionHandler(Some(h)) });
-        let events = self.state.wait(TIMEOUT, |e| e.finished.is_some());
+        let events = take.state.wait(TIMEOUT, |e| e.finished.is_some());
+        self.health.set_bytes(0);
         match (events.finished, stop_result) {
             (Some(Some(error)), _) => Err(Error::device(&self.device, error)),
             (Some(None), _) => Ok(TrackStats {
                 first_media_at: events.started,
                 last_media_at: Some(stopped_at),
-                note: Some(format!("{} @ {FPS} fps · H.264", self.resolution)),
+                note: Some(format!("{} @ {FPS} fps · H.264", take.resolution)),
             }),
             (None, Err(e)) => Err(Error::device(&self.device, e)),
             (None, Ok(())) => Err(Error::device(
                 &self.device,
                 "timed out finishing the screen recording",
             )),
+        }
+    }
+
+    fn tick(&mut self) {
+        let Some(take) = &self.take else { return };
+        if let Ok(meta) = std::fs::metadata(&take.path) {
+            self.health.set_bytes(meta.len());
+        }
+        if let Some(Some(error)) = take.state.peek().finished {
+            self.health.fail(error);
         }
     }
 }

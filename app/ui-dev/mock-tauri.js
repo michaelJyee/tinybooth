@@ -6,6 +6,8 @@
 //   #record                         start recording right after loading
 //   #saved                          record ~1.5 s, then stop (shows the result card)
 //   #error                          make start fail with a permission error
+//
+// Like TINYBOOTH_FAKE=1, cam2 shows "struggling" (yellow) and mic2 "dropping" (red).
 "use strict";
 (() => {
   const opts = new URLSearchParams(location.hash.slice(1));
@@ -27,24 +29,85 @@
   }
 
   let session = null;
+  let armed = [];
+  let previews = true;
+  const seq = {};
+
+  // A moving test card per camera, standing in for a live picture.
+  const COLORS = [[70, 110, 220], [60, 170, 110], [200, 120, 60]];
+  function testCard(device) {
+    const canvas = document.createElement("canvas");
+    canvas.width = 320;
+    canvas.height = 180;
+    const g = canvas.getContext("2d");
+    const [r, gr, b] = COLORS[device.label.slice(3) % COLORS.length];
+    const t = Date.now() / 1000;
+    const grad = g.createLinearGradient(0, 0, 320, 180);
+    grad.addColorStop(0, `rgb(${r},${gr},${b})`);
+    grad.addColorStop(1, `rgb(${r / 2},${gr / 2},${b / 2})`);
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 320, 180);
+    g.fillStyle = "rgba(255,255,255,0.85)";
+    g.beginPath();
+    g.arc(160 + Math.sin(t) * 90, 90 + Math.cos(t * 1.3) * 40, 22, 0, Math.PI * 2);
+    g.fill();
+    g.font = "600 18px -apple-system, sans-serif";
+    g.fillText(device.name, 14, 166);
+    return canvas.toDataURL("image/jpeg", 0.7);
+  }
+
+  function health(d) {
+    const recording = session && session.ids.includes(d.id);
+    const level = d.id === "fake-cam-2" ? "struggling" : d.id === "fake-mic-2" ? "dropping" : "good";
+    const expected = d.kind === "camera" ? 30 : d.kind === "microphone" ? 48000 : null;
+    const bits = d.kind === "microphone" ? 1536000
+      : recording ? (d.kind === "camera" ? 7.5e6 : 11e6) + Math.random() * 1e6 : null;
+    return {
+      level,
+      rate: expected && (level === "struggling" ? expected * 0.7 : expected),
+      expected_rate: expected,
+      bits_per_second: bits,
+      dropouts: level === "dropping" ? 3 : 0,
+      lost_ms: level === "dropping" ? 99 : 0,
+      reason: level === "struggling" ? "running slow (21 of 30/s)" : level === "dropping" ? "data lost" : null,
+    };
+  }
+
   const commands = {
     list_devices: () => devices,
     default_folder: () => "/Users/you/Movies/Tinybooth",
+    select_devices: async ({ ids }) => {
+      await new Promise((r) => setTimeout(r, 300)); // cameras take a moment to open
+      armed = ids;
+      return [];
+    },
+    set_previews: ({ on }) => { previews = on; return null; },
+    preview: ({ id }) => {
+      const d = devices.find((x) => x.id === id);
+      return previews && d && d.kind === "camera" && armed.includes(id) ? testCard(d) : null;
+    },
     start_recording: ({ ids }) => {
       if (opts.has("error")) {
         throw "camera access is denied. Open System Settings → Privacy & Security → Camera, allow the app you run Tinybooth from, then restart it.";
       }
+      armed = ids;
       session = { ids, started: Date.now() - (opts.has("record") ? 83000 : 0) };
       return "/Users/you/Movies/Tinybooth/2026-12-28_14-30-05";
     },
-    status: () => session ? {
-      recording: true,
-      elapsed_ms: Date.now() - session.started,
-      tracks: devices.filter((d) => session.ids.includes(d.id)).map((d) => ({
-        label: d.label, kind: d.kind, name: d.name,
-        meter: d.kind === "microphone" ? 0.35 + Math.random() * 0.4 : null,
-      })),
-    } : { recording: false, elapsed_ms: 0, tracks: [] },
+    status: () => ({
+      recording: !!session,
+      busy: false,
+      elapsed_ms: session ? Date.now() - session.started : 0,
+      tracks: devices.filter((d) => armed.includes(d.id)).map((d) => {
+        if (d.kind === "camera" && previews) seq[d.id] = (seq[d.id] || 0) + 1;
+        return {
+          id: d.id, label: d.label, kind: d.kind, name: d.name,
+          meter: d.kind === "microphone" ? 0.35 + Math.random() * 0.4 : null,
+          health: health(d),
+          preview_seq: d.kind === "camera" && previews ? seq[d.id] : null,
+        };
+      }),
+    }),
     stop_recording: () => {
       const chosen = devices.filter((d) => session.ids.includes(d.id));
       const report = {
@@ -53,6 +116,8 @@
         problems: [],
         tracks: chosen.map((d) => ({
           label: d.label,
+          dropouts: d.id === "fake-mic-2" ? 3 : 0,
+          lost_ms: d.id === "fake-mic-2" ? 99 : 0,
           file: `${d.label}-${d.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.${d.kind === "microphone" ? "wav" : "mov"}`,
         })),
       };
