@@ -71,7 +71,7 @@ lint: ## Run clippy with warnings as errors
 	$(CARGO) clippy --workspace --all-targets -- -D warnings
 
 .PHONY: check
-check: fmt-check lint test ## Everything CI runs: format check, lint, all tests
+check: fmt-check lint test ## Format check, lint and all tests (run before pushing)
 
 .PHONY: docs
 docs: ## Build and open the API documentation

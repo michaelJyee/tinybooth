@@ -59,7 +59,7 @@ operating system you're on, so the app and the CLI always agree.
 Why this shape?
 
 - **Testable.** The core can be tested with a fake backend: no camera, no
-  permissions, runs in CI. Almost all the logic (naming, folders, starting
+  permissions, runs anywhere. Almost all the logic (naming, folders, starting
   and stopping everything together, error cleanup, sync offsets) lives in
   the core, so almost all the logic is tested.
 - **Portable.** Supporting Windows means writing one new backend crate. The
