@@ -102,6 +102,10 @@ Run `make install-app` to also copy it into `/Applications`.
 3. Press it again to stop. Tinybooth finishes the files and shows you where
    they are.
 
+Only one Tinybooth runs at a time, since two would fight over the same
+cameras and microphones. Opening it again just brings the open window to the
+front.
+
 Each input has a switch, so you can leave one out of a take without losing
 its name or settings. Only the switch turns it on or off; clicking elsewhere
 on its row does nothing. To take an input out of the list, hover over it and

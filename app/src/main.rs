@@ -263,6 +263,18 @@ fn main() {
     let profiles: SharedProfiles = Arc::new(Mutex::new(ProfileStore::new(config_dir().join(profile_dir))));
 
     let app = tauri::Builder::default()
+        // Only one Tinybooth at a time: two copies would fight over the same
+        // cameras and microphones. Starting a second one (from anywhere: the
+        // Dock, a .dmg, `make app`) brings the running one to the front
+        // instead. Registered first, so the second copy quits before it
+        // opens any device.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
         .manage(studio)
         .manage(profiles)
