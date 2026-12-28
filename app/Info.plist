@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- Shown by macOS when Tinybooth first asks for each permission. -->
+  <key>NSCameraUsageDescription</key>
+  <string>Tinybooth records the cameras you choose to separate video files.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Tinybooth records the microphones you choose to separate audio files.</string>
+</dict>
+</plist>

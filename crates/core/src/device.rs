@@ -1,0 +1,186 @@
+//! Capture devices: cameras, microphones and screens.
+
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+
+/// The three kinds of things Tinybooth can record.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DeviceKind {
+    Camera,
+    Microphone,
+    Screen,
+}
+
+impl DeviceKind {
+    /// All kinds, in the order they are shown to the user.
+    pub const ALL: [DeviceKind; 3] = [DeviceKind::Camera, DeviceKind::Microphone, DeviceKind::Screen];
+
+    /// The short prefix used in labels and file names: `cam`, `mic`, `screen`.
+    pub fn short(self) -> &'static str {
+        match self {
+            DeviceKind::Camera => "cam",
+            DeviceKind::Microphone => "mic",
+            DeviceKind::Screen => "screen",
+        }
+    }
+
+    /// Plural, human-friendly heading: `Cameras`, `Microphones`, `Screens`.
+    pub fn heading(self) -> &'static str {
+        match self {
+            DeviceKind::Camera => "Cameras",
+            DeviceKind::Microphone => "Microphones",
+            DeviceKind::Screen => "Screens",
+        }
+    }
+
+    /// File extension of the track this kind produces.
+    ///
+    /// Video goes into QuickTime `.mov` (hardware H.264, crash-tolerant
+    /// fragments); audio goes into uncompressed `.wav`.
+    pub fn file_extension(self) -> &'static str {
+        match self {
+            DeviceKind::Camera | DeviceKind::Screen => "mov",
+            DeviceKind::Microphone => "wav",
+        }
+    }
+
+    /// Parse the many ways a person might type a kind (`cam`, `camera`,
+    /// `webcam`, `mic`, `audio`, `display`, ...). Case-insensitive.
+    pub fn parse(s: &str) -> Option<DeviceKind> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "cam" | "cams" | "camera" | "cameras" | "webcam" | "video" => Some(DeviceKind::Camera),
+            "mic" | "mics" | "microphone" | "microphones" | "audio" => Some(DeviceKind::Microphone),
+            "screen" | "screens" | "display" | "displays" | "monitor" => Some(DeviceKind::Screen),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for DeviceKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            DeviceKind::Camera => "camera",
+            DeviceKind::Microphone => "microphone",
+            DeviceKind::Screen => "screen",
+        })
+    }
+}
+
+/// One device that can be recorded.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceInfo {
+    /// Backend-specific stable identifier (e.g. an AVFoundation unique ID).
+    pub id: String,
+    pub kind: DeviceKind,
+    /// Position among devices of the same kind, starting at 0. This is the
+    /// number people type: `cam:0`, `mic:2`.
+    pub index: usize,
+    /// Human-readable name, e.g. "FaceTime HD Camera".
+    pub name: String,
+    /// Optional one-line extra info, e.g. "1920x1080" or "48 kHz, 2 ch".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+impl DeviceInfo {
+    /// Create a device with index 0; [`assign_indices`] numbers them properly.
+    pub fn new(id: impl Into<String>, kind: DeviceKind, name: impl Into<String>) -> Self {
+        DeviceInfo {
+            id: id.into(),
+            kind,
+            index: 0,
+            name: name.into(),
+            detail: None,
+        }
+    }
+
+    /// Builder-style helper to attach [`DeviceInfo::detail`].
+    pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
+        self.detail = Some(detail.into());
+        self
+    }
+
+    /// Short label such as `cam0`, `mic2`, `screen0`.
+    pub fn label(&self) -> String {
+        format!("{}{}", self.kind.short(), self.index)
+    }
+}
+
+/// Group devices by kind (cameras, then microphones, then screens) while
+/// keeping each backend's own order, and number them `0, 1, 2...` per kind.
+pub fn assign_indices(mut devices: Vec<DeviceInfo>) -> Vec<DeviceInfo> {
+    // `sort_by_key` is stable: devices of the same kind keep their order.
+    devices.sort_by_key(|d| d.kind);
+    let mut counters = [0usize; 3];
+    for device in &mut devices {
+        let slot = DeviceKind::ALL
+            .iter()
+            .position(|k| *k == device.kind)
+            .unwrap_or(0);
+        device.index = counters[slot];
+        counters[slot] += 1;
+    }
+    devices
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_kind_aliases_case_insensitively() {
+        assert_eq!(DeviceKind::parse("CAM"), Some(DeviceKind::Camera));
+        assert_eq!(DeviceKind::parse("webcam"), Some(DeviceKind::Camera));
+        assert_eq!(DeviceKind::parse(" Mic "), Some(DeviceKind::Microphone));
+        assert_eq!(DeviceKind::parse("audio"), Some(DeviceKind::Microphone));
+        assert_eq!(DeviceKind::parse("display"), Some(DeviceKind::Screen));
+        assert_eq!(DeviceKind::parse("speaker"), None);
+    }
+
+    #[test]
+    fn labels_use_kind_prefix_and_index() {
+        let mut d = DeviceInfo::new("x", DeviceKind::Microphone, "USB Mic");
+        d.index = 2;
+        assert_eq!(d.label(), "mic2");
+    }
+
+    #[test]
+    fn extensions_match_media_type() {
+        assert_eq!(DeviceKind::Camera.file_extension(), "mov");
+        assert_eq!(DeviceKind::Screen.file_extension(), "mov");
+        assert_eq!(DeviceKind::Microphone.file_extension(), "wav");
+    }
+
+    #[test]
+    fn assign_indices_groups_by_kind_and_keeps_order() {
+        let devices = vec![
+            DeviceInfo::new("m-a", DeviceKind::Microphone, "Mic A"),
+            DeviceInfo::new("c-a", DeviceKind::Camera, "Cam A"),
+            DeviceInfo::new("s-a", DeviceKind::Screen, "Screen A"),
+            DeviceInfo::new("c-b", DeviceKind::Camera, "Cam B"),
+            DeviceInfo::new("m-b", DeviceKind::Microphone, "Mic B"),
+        ];
+        let labelled: Vec<(String, String)> = assign_indices(devices)
+            .into_iter()
+            .map(|d| (d.label(), d.id))
+            .collect();
+        assert_eq!(
+            labelled,
+            vec![
+                ("cam0".into(), "c-a".into()),
+                ("cam1".into(), "c-b".into()),
+                ("mic0".into(), "m-a".into()),
+                ("mic1".into(), "m-b".into()),
+                ("screen0".into(), "s-a".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn serializes_kind_in_lowercase() {
+        let json = serde_json::to_string(&DeviceKind::Microphone).unwrap();
+        assert_eq!(json, "\"microphone\"");
+    }
+}

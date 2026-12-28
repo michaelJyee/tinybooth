@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tinybooth</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- The window has no title bar. Elements marked data-tauri-drag-region
+       (this strip, the header and the bottom bar) move the window; this
+       needs the core:window:allow-start-dragging permission in
+       capabilities/default.json. -->
+  <div class="titlebar" data-tauri-drag-region></div>
+
+  <header class="top" data-tauri-drag-region>
+    <div data-tauri-drag-region>
+      <h1 data-tauri-drag-region>Tinybooth</h1>
+      <button class="folder" id="folder" title="Change where recordings are saved">
+        <span class="folder-label">Saves to</span>
+        <span class="folder-path" id="folder-path">…</span>
+      </button>
+    </div>
+    <button class="icon-button" id="refresh" title="Refresh devices" aria-label="Refresh devices">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M15.6 7.5A6 6 0 1 0 16 11" /><path d="M16 3.5v4h-4" /></svg>
+    </button>
+  </header>
+
+  <div class="banner" id="banner" role="alert" hidden>
+    <span id="banner-text"></span>
+    <button class="banner-close" id="banner-close" aria-label="Dismiss">×</button>
+  </div>
+
+  <main id="sources" aria-live="polite">
+    <p class="empty">Looking for devices…</p>
+  </main>
+
+  <section class="saved" id="saved" hidden>
+    <div class="saved-head">
+      <strong id="saved-title">Saved</strong>
+      <button class="link" id="saved-close" aria-label="Dismiss">Done</button>
+    </div>
+    <ul id="saved-files"></ul>
+    <button class="secondary" id="reveal">Show in Finder</button>
+  </section>
+
+  <footer class="dock" data-tauri-drag-region>
+    <button class="record" id="record" aria-label="Start recording" disabled>
+      <span class="record-glyph"></span>
+    </button>
+    <div class="dock-text" data-tauri-drag-region>
+      <div class="dock-main" id="dock-main" data-tauri-drag-region>Select sources</div>
+      <div class="dock-sub" id="dock-sub" data-tauri-drag-region>Each one is saved to its own file</div>
+    </div>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>

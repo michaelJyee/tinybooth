@@ -1,0 +1,22 @@
+[package]
+name = "tinybooth-macos"
+description = "macOS camera + screen capture for Tinybooth (AVFoundation, ScreenCaptureKit)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+tinybooth-core.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+block2 = "0.6"
+objc2-foundation = "0.3"
+objc2-av-foundation = { version = "0.3", features = ["objc2-core-media"] }
+objc2-core-media = "0.3"
+objc2-screen-capture-kit = "0.3"
+objc2-core-graphics = "0.3"
+
+[dev-dependencies]
+tempfile.workspace = true

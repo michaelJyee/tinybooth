@@ -1,0 +1,12 @@
+[package]
+name = "tinybooth-platform"
+description = "Picks the right Tinybooth backends for the current operating system."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+tinybooth-core.workspace = true
+tinybooth-audio.workspace = true
+tinybooth-macos.workspace = true
