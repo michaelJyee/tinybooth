@@ -8,6 +8,8 @@ BUNDLE_DIR := target/release/bundle
 APP_BUNDLE := $(BUNDLE_DIR)/macos/$(APP_NAME)
 APP_ID     := org.tinybooth.desktop
 DMG        := $(BUNDLE_DIR)/dmg/Tinybooth.dmg
+VERSION    ?= $(shell sed -n 's/^ *"version": "\(.*\)",*$$/\1/p' app/tauri.conf.json | head -1)
+ZIP        := $(BUNDLE_DIR)/Tinybooth-$(VERSION)-macos-$(shell uname -m).zip
 
 .DEFAULT_GOAL := help
 
@@ -113,6 +115,12 @@ install-app: bundle ## Build Tinybooth.app and copy it to /Applications
 	rm -rf "/Applications/$(APP_NAME)"
 	cp -R "$(APP_BUNDLE)" /Applications/
 	@echo "Installed /Applications/$(APP_NAME)"
+
+.PHONY: zip
+zip: bundle ## Build Tinybooth.app and zip it for a GitHub release
+	@# ditto (not zip) keeps the app's signature and macOS file details intact.
+	ditto -c -k --keepParent "$(APP_BUNDLE)" "$(ZIP)"
+	@printf '\nZipped: %s\n' "$(ZIP)"
 
 .PHONY: reset-permissions
 reset-permissions: ## Make macOS forget Tinybooth's permissions (it asks again)

@@ -1,0 +1,70 @@
+name: Release
+
+# Builds Tinybooth.app on a Mac, zips it, and publishes a GitHub release.
+#
+# To release:  bump "version" in app/tauri.conf.json (and Cargo.toml), commit,
+#              then  git tag v0.2.0 && git push origin v0.2.0
+# To just try the build: Actions → Release → "Run workflow". The zip is then
+# attached to the run (under Artifacts) instead of being released.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write # to create the release
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  release:
+    name: Build and release (macOS, Apple Silicon)
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Check the tag matches the app's version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          app_version=$(sed -n 's/^ *"version": "\(.*\)",*$/\1/p' app/tauri.conf.json | head -1)
+          if [ "v$app_version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME doesn't match version $app_version in app/tauri.conf.json"
+            exit 1
+          fi
+
+      - name: Build and zip Tinybooth.app
+        run: make zip
+
+      - name: Keep the zip with this run
+        uses: actions/upload-artifact@v4
+        with:
+          name: Tinybooth-macos
+          path: target/release/bundle/Tinybooth-*.zip
+          if-no-files-found: error
+
+      - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<'EOF'
+          ## Install
+
+          1. Download **Tinybooth-…-macos-arm64.zip** below and double-click it.
+          2. Drag **Tinybooth** into your **Applications** folder.
+          3. The first time, macOS says it can't check the app (it isn't
+             notarized by Apple yet). Open **System Settings → Privacy &
+             Security**, scroll down and click **Open Anyway**. Or, in
+             Terminal: `xattr -dr com.apple.quarantine /Applications/Tinybooth.app`
+
+          Needs a Mac with Apple Silicon (M1 or later) and macOS 14 or later.
+          EOF
+          gh release create "$GITHUB_REF_NAME" target/release/bundle/Tinybooth-*.zip \
+            --title "Tinybooth $GITHUB_REF_NAME" \
+            --notes-file notes.md \
+            --generate-notes

@@ -69,7 +69,12 @@ for how to add one.
 
 ## Getting started
 
-You need [Rust](https://rustup.rs) (1.85 or newer) and, on macOS, Xcode's
+**Just want the app?** Download the latest zip from the
+[Releases](https://github.com/michaelJyee/tinybooth/releases) page, unzip it
+and drag **Tinybooth** into Applications (Apple Silicon Mac, macOS 14 or
+later). The release notes explain the one-time "Open Anyway" step.
+
+To build it yourself, you need [Rust](https://rustup.rs) (1.85 or newer) and, on macOS, Xcode's
 command-line tools (`xcode-select --install`).
 
 ```sh
@@ -310,6 +315,16 @@ app/          the desktop app (Tauri: Rust + a small HTML/CSS/JS UI)
 docs/         ARCHITECTURE.md
 ```
 
+### Making a release
+
+1. Set the new version in `app/tauri.conf.json` and `Cargo.toml`, and commit.
+2. Tag it and push the tag: `git tag v0.2.0 && git push origin v0.2.0`.
+
+The **Release** GitHub Action builds the app on a Mac, zips it
+(`make zip` does the same locally) and publishes the release with the zip
+attached. To try the build without releasing, run the workflow by hand from
+the Actions tab: the zip is attached to the run instead.
+
 ## Roadmap
 
 - Windows backend (Media Foundation cameras, Windows.Graphics.Capture screens)
@@ -320,5 +335,5 @@ docs/         ARCHITECTURE.md
 
 ## License
 
-Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at
-your option. Contributions are accepted under the same terms.
+Licensed under the [Apache License 2.0](LICENSE). Contributions are accepted
+under the same license.
