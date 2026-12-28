@@ -185,6 +185,13 @@ async fn set_previews(studio: State<'_, SharedStudio>, on: bool) -> CmdResult<()
     .await
 }
 
+/// Move a finished take to the Trash (after the user confirmed in the UI).
+#[tauri::command]
+async fn delete_take(studio: State<'_, SharedStudio>, path: String) -> CmdResult<()> {
+    let studio = studio.inner().clone();
+    blocking(move || commands::delete_take(&studio, &PathBuf::from(path), commands::move_to_trash)).await
+}
+
 #[tauri::command]
 fn reveal(path: String) -> CmdResult<()> {
     commands::reveal(&PathBuf::from(path))
@@ -231,6 +238,7 @@ fn main() {
             set_input,
             forget_input,
             set_folder,
+            delete_take,
             preview,
             set_previews,
             reveal

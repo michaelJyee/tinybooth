@@ -259,6 +259,37 @@ pub fn stop_recording(studio: &Studio) -> CmdResult<ReportView> {
     })
 }
 
+/// Move a recorded take (a session folder) to the Trash, so a bad take is
+/// one click to get rid of but can still be recovered.
+///
+/// Refuses anything that isn't a Tinybooth session folder (one with a
+/// `session.json` inside), and the take currently being recorded. `remove`
+/// does the actual removal: the Trash in the app, plain deletion in tests.
+pub fn delete_take(
+    studio: &Studio,
+    path: &Path,
+    remove: impl FnOnce(&Path) -> CmdResult<()>,
+) -> CmdResult<()> {
+    if !path.is_dir() {
+        return Err(format!("{} no longer exists", path.display()));
+    }
+    if !path.join(tinybooth_core::manifest::FILE_NAME).is_file() {
+        return Err(format!(
+            "{} is not a Tinybooth recording, so it was left alone",
+            path.display()
+        ));
+    }
+    if studio.recording_dir().as_deref() == Some(path) {
+        return Err("this take is still being recorded".into());
+    }
+    remove(path)
+}
+
+/// Move `path` to the system Trash.
+pub fn move_to_trash(path: &Path) -> CmdResult<()> {
+    trash::delete(path).map_err(|e| format!("could not move {} to the Trash: {e}", path.display()))
+}
+
 /// Show a file or folder in Finder / Explorer / the file manager.
 pub fn reveal(path: &Path) -> CmdResult<()> {
     if !path.exists() {
@@ -461,6 +492,57 @@ mod tests {
                 .unwrap_err()
                 .contains("no profile called")
         );
+    }
+
+    fn record_a_take(studio: &Studio, root: &Path) -> String {
+        let (_dir, store) = store();
+        set_folder(studio, &store, root.to_str().unwrap()).unwrap();
+        set_input(studio, &store, "fake-mic-0", Some(true), None).unwrap();
+        start_recording(studio, &store).unwrap();
+        stop_recording(studio).unwrap().dir
+    }
+
+    fn really_delete(path: &Path) -> CmdResult<()> {
+        std::fs::remove_dir_all(path).map_err(err)
+    }
+
+    #[test]
+    fn deletes_a_finished_take() {
+        let studio = studio();
+        let root = tempfile::tempdir().unwrap();
+        let take = record_a_take(&studio, root.path());
+        delete_take(&studio, Path::new(&take), really_delete).unwrap();
+        assert!(!Path::new(&take).exists());
+        assert!(
+            root.path().exists(),
+            "only the take goes, not the folder around it"
+        );
+    }
+
+    #[test]
+    fn refuses_to_delete_anything_that_is_not_a_take() {
+        let studio = studio();
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join("precious.txt"), "keep me").unwrap();
+        let err = delete_take(&studio, folder.path(), really_delete).unwrap_err();
+        assert!(err.contains("not a Tinybooth recording"), "{err}");
+        assert!(folder.path().join("precious.txt").exists());
+        assert!(delete_take(&studio, Path::new("/definitely/not/here"), really_delete).is_err());
+    }
+
+    #[test]
+    fn refuses_to_delete_the_take_being_recorded() {
+        let studio = studio();
+        let root = tempfile::tempdir().unwrap();
+        let (_dir, store) = store();
+        set_folder(&studio, &store, root.path().to_str().unwrap()).unwrap();
+        set_input(&studio, &store, "fake-mic-0", Some(true), None).unwrap();
+        let dir = start_recording(&studio, &store).unwrap();
+        // session.json only exists after stopping; fake one to reach the check.
+        std::fs::write(Path::new(&dir).join("session.json"), "{}").unwrap();
+        let err = delete_take(&studio, Path::new(&dir), really_delete).unwrap_err();
+        assert_eq!(err, "this take is still being recorded");
+        stop_recording(&studio).unwrap();
     }
 
     #[test]

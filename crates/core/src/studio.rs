@@ -293,6 +293,11 @@ impl Studio {
         self.lock().session.is_some()
     }
 
+    /// The folder being recorded into, if recording.
+    pub fn recording_dir(&self) -> Option<PathBuf> {
+        self.lock().session.as_ref().map(|s| s.dir().to_path_buf())
+    }
+
     /// Turn preview images on or off for every open camera.
     pub fn set_previews(&self, on: bool) {
         self.previews.store(on, Ordering::Relaxed);
@@ -446,8 +451,10 @@ mod tests {
         assert_eq!(devices.len(), 6);
 
         assert!(!studio.is_recording());
+        assert_eq!(studio.recording_dir(), None);
         let dir = studio.start(&devices, root.path()).unwrap();
         assert!(studio.is_recording());
+        assert_eq!(studio.recording_dir().as_deref(), Some(dir.as_path()));
 
         clock.advance(Duration::from_millis(1234));
         let status = studio.status();

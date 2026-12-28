@@ -465,6 +465,10 @@ body.recording .live-dot { display: block; }
   border: 1px solid var(--line);
 }
 .secondary:hover { border-color: var(--muted); }
+.saved-actions { display: flex; gap: 8px; }
+.saved-actions .secondary { flex: 1; }
+.secondary.destructive { color: var(--accent); }
+.secondary.destructive:hover { border-color: var(--accent); background: var(--accent-soft); }
 
 /* Bottom dock with the record button ----------------------------------- */
 .dock {

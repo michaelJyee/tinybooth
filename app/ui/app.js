@@ -41,6 +41,7 @@ const state = {
   recording: false,
   busy: false,
   lastDir: null,
+  lastReport: null,
   poll: null,
   polling: false,
   // Profile changes and device switching run one at a time, in order.
@@ -309,7 +310,8 @@ function ask({ title, text = "", value = "", placeholder = "", ok = "OK", danger
     $("dialog-ok").textContent = ok;
     $("dialog-ok").classList.toggle("danger", danger);
     dialog.hidden = false;
-    (input ? field : $("dialog-ok")).focus();
+    // For destructive questions, start on Cancel so Enter can't destroy anything by accident.
+    (input ? field : danger ? $("dialog-cancel") : $("dialog-ok")).focus();
     if (input) field.select();
 
     const finish = (result) => {
@@ -714,6 +716,7 @@ function resetMeters() {
 
 function showSaved(report) {
   state.lastDir = report.dir;
+  state.lastReport = report;
   const ok = report.tracks.filter((t) => !t.error).length;
   $("saved-title").textContent =
     `Saved ${plural(ok, "file")} · ${clock(report.duration_ms)}`;
@@ -726,6 +729,31 @@ function showSaved(report) {
   $("saved").hidden = false;
   if (report.problems.length) {
     showError(`Some tracks had problems: ${report.problems.join("; ")}`);
+  }
+}
+
+// Bad takes happen: move the whole take (its folder) to the Trash, after asking.
+async function deleteLast() {
+  const report = state.lastReport;
+  if (!report || state.recording || state.busy) return;
+  const files = report.tracks.filter((t) => !t.error).length;
+  const yes = await ask({
+    title: "Delete this take?",
+    text: `${plural(files, "file")} (${clock(report.duration_ms)}) will be moved to the Trash. ` +
+      "You can still get them back from the Trash.",
+    ok: "Move to Trash",
+    danger: true,
+    input: false,
+  });
+  if (!yes) return;
+  try {
+    await invoke("delete_take", { path: report.dir });
+    state.lastDir = null;
+    state.lastReport = null;
+    $("saved").hidden = true;
+    $("dock-sub").textContent = "Take moved to the Trash";
+  } catch (e) {
+    showError(e);
   }
 }
 
@@ -765,6 +793,7 @@ async function init() {
   $("banner-close").addEventListener("click", hideError);
   $("saved-close").addEventListener("click", () => { $("saved").hidden = true; });
   $("reveal").addEventListener("click", revealLast);
+  $("delete-take").addEventListener("click", deleteLast);
   if (!/Mac/.test(navigator.platform)) $("reveal").textContent = "Show folder";
 
   // Space bar starts/stops recording (unless typing or a button has focus).

@@ -5,6 +5,7 @@
 //   #select=fake-cam-0,fake-mic-1   pre-select devices (in the "Default" profile)
 //   #podcast                        start in a "Podcast" profile with named inputs
 //                                   and one unplugged camera
+//   #delete                         record, stop, then press "Delete take"
 //   #menu                           open the profile menu after loading
 //   #record                         start recording right after loading
 //   #saved                          record ~1.5 s, then stop (shows the result card)
@@ -216,6 +217,7 @@
       return report;
     },
     reveal: () => null,
+    delete_take: () => null,
   };
 
   window.__TAURI__ = {
@@ -249,10 +251,12 @@
   if (opts.has("menu")) {
     window.addEventListener("load", () => setTimeout(() => document.getElementById("profile-button").click(), 500));
   }
-  if (opts.has("record") || opts.has("saved") || opts.has("error")) {
+  if (opts.has("record") || opts.has("saved") || opts.has("error") || opts.has("delete")) {
     window.addEventListener("load", () => setTimeout(() => {
       document.getElementById("record").click();
-      if (opts.has("saved")) setTimeout(() => document.getElementById("record").click(), 1500);
+      if (opts.has("saved") || opts.has("delete")) setTimeout(() => document.getElementById("record").click(), 1500);
+      // #delete: after saving, press "Delete take" to show the confirmation.
+      if (opts.has("delete")) setTimeout(() => document.getElementById("delete-take").click(), 2000);
     }, 400));
   }
 })();
