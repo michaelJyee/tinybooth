@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use tauri::{Manager, RunEvent, State, WindowEvent};
 use tinybooth_core::profile::config_dir;
-use tinybooth_core::{DeviceKind, ProfileStore, Status, Studio};
+use tinybooth_core::{DeviceKind, Permission, ProfileStore, Status, Studio};
 
 use crate::commands::{CmdResult, DeviceView, ProfilesView, ReportView};
 
@@ -176,6 +176,16 @@ async fn select_devices(
     .await
 }
 
+/// Add a connected device to the current profile, switched on.
+#[tauri::command]
+async fn add_input(
+    studio: State<'_, SharedStudio>,
+    profiles: State<'_, SharedProfiles>,
+    id: String,
+) -> CmdResult<ProfilesView> {
+    with_profiles(&studio, &profiles, move |s, p| commands::add_input(s, p, &id)).await
+}
+
 /// Record (or not) a camera's own microphone with its video.
 #[tauri::command]
 async fn set_camera_audio(
@@ -210,6 +220,19 @@ async fn set_previews(studio: State<'_, SharedStudio>, on: bool) -> CmdResult<()
 async fn delete_take(studio: State<'_, SharedStudio>, path: String) -> CmdResult<()> {
     let studio = studio.inner().clone();
     blocking(move || commands::delete_take(&studio, &PathBuf::from(path), commands::move_to_trash)).await
+}
+
+/// Permission for each kind of input (no prompts).
+#[tauri::command]
+fn permissions(studio: State<'_, SharedStudio>) -> commands::PermissionsView {
+    commands::permissions(&studio)
+}
+
+/// "Allow access": ask macOS, or open the right page of System Settings.
+#[tauri::command]
+async fn allow_access(studio: State<'_, SharedStudio>, kind: DeviceKind) -> CmdResult<Permission> {
+    let studio = studio.inner().clone();
+    blocking(move || commands::allow_access(&studio, kind, commands::open_link)).await
 }
 
 #[tauri::command]
@@ -257,9 +280,12 @@ fn main() {
             delete_profile,
             set_input,
             set_camera_audio,
+            add_input,
             forget_input,
             set_folder,
             delete_take,
+            permissions,
+            allow_access,
             preview,
             set_previews,
             reveal

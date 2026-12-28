@@ -373,6 +373,21 @@ impl Studio {
     }
 }
 
+/// The System Settings page where `kind` access is allowed (macOS), as a
+/// link the `open` command understands.
+pub fn privacy_settings_url(kind: DeviceKind) -> Option<&'static str> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    Some(match kind {
+        DeviceKind::Camera => "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera",
+        DeviceKind::Microphone => {
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
+        }
+        DeviceKind::Screen => "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
+    })
+}
+
 /// Where to go to fix a missing permission.
 pub fn permission_hint(kind: DeviceKind) -> String {
     if cfg!(target_os = "macos") {

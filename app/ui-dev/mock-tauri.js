@@ -6,6 +6,8 @@
 //   #podcast                        start in a "Podcast" profile with named inputs
 //                                   and one unplugged camera
 //   #delete                         record, stop, then press "Delete take"
+//   #add                            open the "Add input" menu
+//   #noperm                         macOS hasn't allowed screen recording
 //   #menu                           open the profile menu after loading
 //   #record                         start recording right after loading
 //   #saved                          record ~1.5 s, then stop (shows the result card)
@@ -68,7 +70,7 @@
     };
   };
   const taken = (name) => Object.keys(profiles).some((n) => n.toLowerCase() === name.toLowerCase());
-  const tidy = (p) => { p.inputs = p.inputs.filter((i) => i.on || i.name || i.audio); };
+  const tidy = () => {}; // Inputs stay in the profile until removed.
 
   let session = null;
   let armed = [];
@@ -168,6 +170,21 @@
       tidy(p);
       return view();
     },
+    // #noperm: macOS hasn't allowed the screen yet.
+    permissions: () => ({
+      camera: "granted",
+      microphone: "granted",
+      screen: opts.has("noperm") ? "denied" : "granted",
+    }),
+    allow_access: ({ kind }) => (opts.has("noperm") && kind === "screen" ? "denied" : "granted"),
+    add_input: ({ id }) => {
+      const p = profiles[active];
+      const d = devices.find((x) => x.id === id);
+      const input = p.inputs.find((i) => i.device_id === id);
+      if (input) input.on = true;
+      else p.inputs.push({ kind: d.kind, device_id: id, device_name: d.name, name: null, on: true });
+      return view();
+    },
     set_camera_audio: ({ id, audio }) => {
       const p = profiles[active];
       const d = devices.find((x) => x.id === id);
@@ -252,6 +269,12 @@
       field.value = "Wide";
       field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
       setTimeout(() => document.querySelector('[data-rename="fake-mic-2"]').click(), 300);
+    }, 500));
+  }
+  // #add: open the "Add input" menu.
+  if (opts.has("add")) {
+    window.addEventListener("load", () => setTimeout(() => {
+      document.querySelector("[data-action=add]").click();
     }, 500));
   }
   // #renamecam: start renaming the switched-on camera "Guest" (cam1).

@@ -380,6 +380,27 @@ body.recording .row.missing { display: none; }
 .toggle input:checked + .switch { background: var(--accent); }
 .toggle input:checked + .switch::after { transform: translateX(14px); }
 
+/* "No permission  [Allow access…]" */
+.permission {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--accent);
+}
+.allow {
+  font: inherit;
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+}
+.allow:hover { border-color: var(--muted); }
+
 /* "Record audio from this camera" */
 .audio-check {
   display: inline-flex;
@@ -438,6 +459,55 @@ body.recording .live-dot { display: block; }
   text-align: center;
   margin: 40px 0;
 }
+.empty p { margin: 0 0 14px; }
+
+/* "+ Add input" and its menu */
+.add-row { margin: -6px 0 18px; }
+.add-input {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px dashed var(--line);
+  color: var(--muted);
+  font-size: 13px;
+  cursor: pointer;
+}
+.add-input:hover, .add-input[aria-expanded="true"] { color: var(--text); border-color: var(--muted); }
+.add-input svg { width: 11px; height: 11px; stroke: currentColor; stroke-width: 1.6; fill: none; }
+body.recording .add-row, body.recording .add-input { display: none; }
+.add-menu { min-width: 240px; max-height: 60vh; overflow-y: auto; }
+.menu-heading {
+  padding: 6px 8px 2px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.add-menu button { gap: 8px; }
+.menu-main { overflow: hidden; text-overflow: ellipsis; }
+.menu-detail { margin-left: auto; font-size: 11px; color: var(--muted); flex: none; }
+.add-menu button:hover .menu-detail { color: inherit; opacity: 0.8; }
+.menu-note { padding: 8px; color: var(--muted); font-size: 12px; }
+
+/* Remove (×), shown when hovering over a row */
+.remove {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  opacity: 0;
+  cursor: pointer;
+}
+.remove svg { width: 10px; height: 10px; stroke: currentColor; stroke-width: 1.5; fill: none; }
+.row:hover .remove, .remove:focus-visible { opacity: 1; }
+.remove:hover { background: var(--line); color: var(--text); }
+body.recording .remove { display: none; }
 
 /* After a recording ---------------------------------------------------- */
 .saved {

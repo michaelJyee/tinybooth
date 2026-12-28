@@ -269,9 +269,16 @@ impl Profile {
         self.input_mut(device, devices).audio = audio;
     }
 
-    /// Drop inputs that carry no information (off, unnamed, default settings).
-    pub fn tidy(&mut self) {
-        self.inputs.retain(|i| i.on || i.name.is_some() || i.audio);
+    /// Add a device to this profile, switched on. Already added: just
+    /// switched on.
+    pub fn add(&mut self, device: &DeviceInfo, devices: &[DeviceInfo]) {
+        self.set_on(device, devices, true);
+    }
+
+    /// Remove an input (connected or not) from this profile.
+    pub fn remove(&mut self, kind: DeviceKind, device_id: &str) {
+        self.inputs
+            .retain(|i| !(i.kind == kind && i.device_id == device_id));
     }
 }
 
@@ -364,7 +371,6 @@ impl ProfileStore {
         let mut profile = profile.clone();
         profile.name = name;
         profile.format_version = FORMAT_VERSION;
-        profile.tidy();
         std::fs::create_dir_all(&self.dir).map_err(|e| Error::io("creating", &self.dir, e))?;
         let json = serde_json::to_string_pretty(&profile).map_err(|e| Error::Profile(e.to_string()))?;
         let tmp = path.with_extension("json.tmp");
@@ -549,8 +555,10 @@ mod tests {
         assert!(!live[0].records_camera_audio(), "cam0 has no mic");
         assert!(live[1].records_camera_audio());
         p.set_on(&devices[1].clone(), &devices, false);
-        p.tidy();
-        assert_eq!(p.inputs.len(), 2, "kept: it still remembers the audio choice");
+        assert!(
+            p.inputs[1].audio,
+            "switched off, it still remembers the audio choice"
+        );
     }
 
     #[test]
@@ -593,8 +601,24 @@ mod tests {
         assert_eq!(p.inputs.len(), 3);
         assert_eq!(p.inputs[0].name.as_deref(), Some("Interviewer"));
         p.set_name(&cam0, &devices, Some(" "));
-        p.tidy();
-        assert_eq!(p.inputs.len(), 2, "off and unnamed inputs are dropped");
+        assert_eq!(p.inputs.len(), 3, "switched off and unnamed, but still added");
+        assert_eq!(p.inputs[0].name, None);
+    }
+
+    #[test]
+    fn inputs_are_added_and_removed() {
+        let devices = devices();
+        let mut p = Profile::new("Show");
+        let mic1 = by_label(&devices, "mic1");
+        p.add(&mic1, &devices);
+        p.add(&mic1, &devices);
+        assert_eq!(p.inputs.len(), 1, "adding twice adds once");
+        assert!(p.inputs[0].on, "added inputs start switched on");
+        p.set_on(&mic1, &devices, false);
+        p.add(&mic1, &devices);
+        assert!(p.inputs[0].on);
+        p.remove(DeviceKind::Microphone, &mic1.id);
+        assert!(p.inputs.is_empty());
     }
 
     #[test]

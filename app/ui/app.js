@@ -54,6 +54,8 @@ const state = {
   previewSeq: {},
   previewUrl: {},
   previewLoading: new Set(),
+  // macOS permission per kind: "granted", "denied", "not_determined", "restricted".
+  permissions: {},
 };
 
 const $ = (id) => document.getElementById(id);
@@ -346,6 +348,8 @@ async function refreshDevices() {
   button.classList.add("spinning");
   try {
     state.devices = await invoke("list_devices");
+    // Coming back from System Settings: the permissions may have changed too.
+    state.permissions = await invoke("permissions");
     // Which inputs are connected may have changed: ask for the profile again.
     await queue(async () => applyProfile(await invoke("profiles_state")));
   } catch (e) {
@@ -416,12 +420,46 @@ function deviceRow(d) {
       <span class="row-text">
         <div class="row-name">${nameHtml(d)}</div>
         <div class="row-detail">${detail}</div>
+        ${permissionLine(d)}
         ${on ? audioCheck(d) : ""}
         ${preview}
       </span>
       ${meter}
+      <button class="remove" data-remove="${escapeHtml(d.id)}" data-kind="${d.kind}"
+              title="Remove from this profile" aria-label="Remove ${escapeHtml(nameOf(d) || d.name)}">
+        <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6" /></svg>
+      </button>
       <span class="tag">${escapeHtml(d.label)}</span>
     </div>`;
+}
+
+// Inputs macOS hasn't given access to yet: a button to ask (or to open the
+// right page of System Settings if the answer was no).
+function permissionLine(device) {
+  const perm = state.permissions[device.kind];
+  if (!perm || perm === "granted" || state.recording) return "";
+  const what = { camera: "cameras", microphone: "microphones", screen: "the screen" }[device.kind];
+  const note = device.kind === "screen" ? " Restart Tinybooth after allowing it." : "";
+  return `
+    <div class="permission" title="macOS hasn't allowed Tinybooth to use ${what}.${note}">
+      <span>No permission</span>
+      <button class="allow" data-allow="${device.kind}">Allow access…</button>
+    </div>`;
+}
+
+async function allowAccess(kind) {
+  try {
+    state.permissions[kind] = await invoke("allow_access", { kind });
+    if (state.permissions[kind] === "granted") {
+      render();
+      syncSelection();
+    } else {
+      const restart = kind === "screen" ? " Then quit and reopen Tinybooth." : "";
+      $("dock-sub").textContent = `Allow Tinybooth in System Settings.${restart}`;
+    }
+  } catch (e) {
+    showError(e);
+  }
 }
 
 // Cameras with their own microphone: record its sound into the video file.
@@ -448,7 +486,7 @@ function missingRow(input) {
         <div class="row-detail">Not connected${input.on ? " · plug it in to record it" : ""}</div>
       </span>
       <button class="link small" data-forget="${escapeHtml(input.device_id)}" data-kind="${input.kind}"
-              title="Remove from this profile">Forget</button>
+              title="Remove from this profile">Remove</button>
     </div>`;
 }
 
@@ -457,13 +495,19 @@ function render() {
   // Keep what's being typed into a name field across a redraw.
   const typing = main.querySelector(".name-edit");
   const typed = typing ? { id: typing.dataset.nameFor, value: typing.value } : null;
-  if (state.devices.length === 0 && missingInputs().length === 0) {
-    main.innerHTML = `<p class="empty">No cameras, microphones or screens found.</p>`;
+  // Only the inputs added to this profile are listed; "Add input" adds more.
+  const added = state.devices.filter((d) => inputFor(d));
+  if (added.length === 0 && missingInputs().length === 0) {
+    main.innerHTML = `
+      <div class="empty">
+        <p>Add a camera, microphone or screen to get started.</p>
+        ${addButton()}
+      </div>`;
     updateDock();
     return;
   }
   main.innerHTML = KINDS.map(({ kind, title }) => {
-    const devices = state.devices.filter((d) => d.kind === kind);
+    const devices = added.filter((d) => d.kind === kind);
     const missing = missingInputs(kind);
     if (devices.length === 0 && missing.length === 0) return "";
     const anyOn = devices.some(isOn);
@@ -476,7 +520,7 @@ function render() {
         <h2><span>${title}</span>${extra}</h2>
         <div class="card">${rows}</div>
       </section>`;
-  }).join("");
+  }).join("") + `<div class="add-row">${addButton()}</div>`;
   const editor = main.querySelector(".name-edit");
   if (editor) {
     if (typed && typed.id === editor.dataset.nameFor) {
@@ -488,6 +532,67 @@ function render() {
     }
   }
   updateDock();
+}
+
+function addButton() {
+  return `<button class="add-input" data-action="add" aria-haspopup="menu">
+      <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 2v8M2 6h8" /></svg>Add input</button>`;
+}
+
+/** Connected devices that aren't in this profile yet. */
+function addableDevices() {
+  return state.devices.filter((d) => !inputFor(d));
+}
+
+function openAddMenu(anchorButton) {
+  if (state.recording || state.busy) return;
+  const menu = $("add-menu");
+  const groups = KINDS.map(({ kind, title }) => {
+    const devices = addableDevices().filter((d) => d.kind === kind);
+    if (devices.length === 0) return "";
+    return `<div class="menu-heading">${title}</div>` + devices.map((d) => `
+      <button role="menuitem" data-add="${escapeHtml(d.id)}">
+        <span class="menu-main">${escapeHtml(d.name)}</span>
+        <span class="menu-detail">${escapeHtml(d.detail || "")}</span>
+      </button>`).join("");
+  }).join("");
+  menu.innerHTML = groups || `<div class="menu-note">Every connected device is already added.</div>`;
+  anchorButton.scrollIntoView({ block: "nearest" });
+  menu.hidden = false;
+  // Below the button if it fits, otherwise above it.
+  const anchor = anchorButton.getBoundingClientRect();
+  const height = menu.offsetHeight;
+  const below = anchor.bottom + 6 + height <= window.innerHeight - 8;
+  menu.style.top = `${below ? anchor.bottom + 6 : Math.max(8, anchor.top - 6 - height)}px`;
+  menu.style.left = `${Math.min(anchor.left, window.innerWidth - menu.offsetWidth - 8)}px`;
+  anchorButton.setAttribute("aria-expanded", "true");
+}
+
+function closeAddMenu() {
+  $("add-menu").hidden = true;
+  document.querySelectorAll("[data-action=add]").forEach((b) => b.setAttribute("aria-expanded", "false"));
+}
+
+function onAddMenu(event) {
+  const item = event.target.closest("[data-add]");
+  if (!item) return;
+  closeAddMenu();
+  const device = state.devices.find((d) => d.id === item.dataset.add);
+  if (!device) return;
+  // Show it straight away (switched on); Rust's answer follows.
+  state.profile.inputs.push({
+    kind: device.kind, device_id: device.id, device_name: device.name,
+    name: null, on: true, audio: false, connected: device.id,
+  });
+  render();
+  changeProfile("add_input", { id: device.id });
+}
+
+function removeInput(kind, deviceId) {
+  if (state.recording) return;
+  const device = state.devices.find((d) => d.id === deviceId);
+  if (device) forgetLive(device.id);
+  changeProfile("forget_input", { kind, deviceId });
 }
 
 function onToggle(event) {
@@ -518,6 +623,17 @@ function setCameraAudio(id, audio) {
 
 function onSourcesClick(event) {
   const target = event.target;
+  const allow = target.closest("[data-allow]");
+  if (allow) return allowAccess(allow.dataset.allow);
+  const add = target.closest("[data-action=add]");
+  if (add) {
+    event.stopPropagation();
+    if ($("add-menu").hidden) openAddMenu(add);
+    else closeAddMenu();
+    return;
+  }
+  const remove = target.closest("[data-remove]");
+  if (remove) return removeInput(remove.dataset.kind, remove.dataset.remove);
   if (target.closest("[data-action=previews]")) return togglePreviews();
   const rename = target.closest("[data-rename]");
   if (rename) {
@@ -527,10 +643,7 @@ function onSourcesClick(event) {
     return;
   }
   const forget = target.closest("[data-forget]");
-  if (forget) {
-    changeProfile("forget_input", { kind: forget.dataset.kind, deviceId: forget.dataset.forget });
-    return;
-  }
+  if (forget) return removeInput(forget.dataset.kind, forget.dataset.forget);
 }
 
 function finishRename(editor, keep) {
@@ -812,8 +925,10 @@ async function init() {
     else closeMenu();
   });
   $("profile-menu").addEventListener("click", onMenu);
+  $("add-menu").addEventListener("click", onAddMenu);
   document.addEventListener("click", (e) => {
     if (!$("profile-menu").hidden && !e.target.closest("#profile-menu")) closeMenu();
+    if (!$("add-menu").hidden && !e.target.closest("#add-menu")) closeAddMenu();
   });
   $("banner-close").addEventListener("click", hideError);
   $("saved-close").addEventListener("click", () => { $("saved").hidden = true; });
@@ -823,7 +938,10 @@ async function init() {
 
   // Space bar starts/stops recording (unless typing or a button has focus).
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") closeMenu();
+    if (e.key === "Escape") {
+      closeMenu();
+      closeAddMenu();
+    }
     const typing = e.target instanceof HTMLButtonElement || e.target instanceof HTMLInputElement;
     if (e.code === "Space" && !typing && $("dialog").hidden) {
       e.preventDefault();
@@ -836,6 +954,7 @@ async function init() {
   if (!state.previews) invoke("set_previews", { on: false }).catch(() => {});
   try {
     state.devices = await invoke("list_devices");
+    state.permissions = await invoke("permissions");
     state.profile = await invoke("profiles_state");
     await migrateOldSettings();
     applyProfile(state.profile);

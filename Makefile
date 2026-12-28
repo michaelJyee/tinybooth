@@ -6,6 +6,8 @@ CARGO      ?= $(shell command -v cargo 2>/dev/null || echo $(HOME)/.cargo/bin/ca
 APP_NAME   := Tinybooth.app
 BUNDLE_DIR := target/release/bundle
 APP_BUNDLE := $(BUNDLE_DIR)/macos/$(APP_NAME)
+APP_ID     := org.tinybooth.desktop
+DMG        := $(BUNDLE_DIR)/dmg/Tinybooth.dmg
 
 .DEFAULT_GOAL := help
 
@@ -89,14 +91,32 @@ release: ## Optimized build of the CLI and the app binaries
 
 .PHONY: bundle
 bundle: tauri-cli ## Build Tinybooth.app and a .dmg (in target/release/bundle)
-	cd app && $(CARGO) tauri build
-	@printf '\nBuilt: %s\n' "$(APP_BUNDLE)"
+	@# Older builds left temporary disk images mounted; let go of them.
+	@hdiutil info | awk '/^image-path/ {img=$$0} /\/Volumes\/dmg\./ && img ~ /Tinybooth.*rw\./ {print $$1}' \
+		| xargs -n1 hdiutil detach -quiet 2>/dev/null || true
+	@rm -f $(BUNDLE_DIR)/macos/rw.*.dmg
+	cd app && $(CARGO) tauri build --bundles app
+	@# Sign it as "org.tinybooth.desktop" (not as one particular build), so
+	@# macOS keeps its camera, microphone and screen permissions after a rebuild.
+	codesign --force --deep --sign - --identifier $(APP_ID) \
+		--requirements '=designated => identifier "$(APP_ID)"' "$(APP_BUNDLE)"
+	@# A plain disk image: the app plus a shortcut to drag it onto.
+	@rm -rf $(BUNDLE_DIR)/dmg && mkdir -p $(BUNDLE_DIR)/dmg/staging
+	@cp -R "$(APP_BUNDLE)" $(BUNDLE_DIR)/dmg/staging/ && ln -s /Applications $(BUNDLE_DIR)/dmg/staging/Applications
+	hdiutil create -quiet -volname Tinybooth -srcfolder $(BUNDLE_DIR)/dmg/staging -format UDZO -ov "$(DMG)"
+	@rm -rf $(BUNDLE_DIR)/dmg/staging
+	@printf '\nBuilt: %s\n       %s\n' "$(APP_BUNDLE)" "$(DMG)"
 
 .PHONY: install-app
 install-app: bundle ## Build Tinybooth.app and copy it to /Applications
+	@pgrep -qf "$(APP_NAME)/Contents/MacOS" && { echo "Quit Tinybooth first, then run this again."; exit 1; } || true
 	rm -rf "/Applications/$(APP_NAME)"
 	cp -R "$(APP_BUNDLE)" /Applications/
 	@echo "Installed /Applications/$(APP_NAME)"
+
+.PHONY: reset-permissions
+reset-permissions: ## Make macOS forget Tinybooth's permissions (it asks again)
+	tccutil reset All $(APP_ID)
 
 .PHONY: install-cli
 install-cli: ## Install the `tinybooth` command into ~/.cargo/bin

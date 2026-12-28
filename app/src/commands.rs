@@ -9,7 +9,7 @@ use base64::Engine;
 use serde::Serialize;
 use tinybooth_core::manifest::TrackEntry;
 use tinybooth_core::studio::default_output_root;
-use tinybooth_core::{DeviceInfo, DeviceKind, ProfileStore, Studio};
+use tinybooth_core::{DeviceInfo, DeviceKind, Permission, ProfileStore, Studio};
 
 /// A device as the UI sees it.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -242,7 +242,19 @@ pub fn set_camera_audio(
     })
 }
 
-/// Remove an unplugged input from the current profile.
+/// Add a connected device to the current profile, switched on.
+pub fn add_input(studio: &Studio, store: &ProfileStore, id: &str) -> CmdResult<ProfilesView> {
+    edit_profile(studio, store, |profile, devices| {
+        let device = devices
+            .iter()
+            .find(|d| d.id == id)
+            .ok_or_else(|| "that device is no longer connected".to_string())?;
+        profile.add(device, devices);
+        Ok(())
+    })
+}
+
+/// Remove an input (connected or not) from the current profile.
 pub fn forget_input(
     studio: &Studio,
     store: &ProfileStore,
@@ -250,9 +262,7 @@ pub fn forget_input(
     device_id: &str,
 ) -> CmdResult<ProfilesView> {
     edit_profile(studio, store, |profile, _| {
-        profile
-            .inputs
-            .retain(|i| !(i.kind == kind && i.device_id == device_id));
+        profile.remove(kind, device_id);
         Ok(())
     })
 }
@@ -315,6 +325,52 @@ pub fn delete_take(
 /// Move `path` to the system Trash.
 pub fn move_to_trash(path: &Path) -> CmdResult<()> {
     trash::delete(path).map_err(|e| format!("could not move {} to the Trash: {e}", path.display()))
+}
+
+/// Permission for each kind of input, without asking.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PermissionsView {
+    pub camera: Permission,
+    pub microphone: Permission,
+    pub screen: Permission,
+}
+
+pub fn permissions(studio: &Studio) -> PermissionsView {
+    let backend = studio.backend();
+    PermissionsView {
+        camera: backend.permission(DeviceKind::Camera),
+        microphone: backend.permission(DeviceKind::Microphone),
+        screen: backend.permission(DeviceKind::Screen),
+    }
+}
+
+/// The "Allow access" button: let macOS ask, if it hasn't yet; otherwise
+/// (the answer was no) open the right page of System Settings with `open`.
+pub fn allow_access(
+    studio: &Studio,
+    kind: DeviceKind,
+    open: impl FnOnce(&str) -> CmdResult<()>,
+) -> CmdResult<Permission> {
+    let state = studio.backend().request_permission(kind);
+    if !state.is_granted()
+        && let Some(url) = tinybooth_core::studio::privacy_settings_url(kind)
+    {
+        open(url)?;
+    }
+    Ok(state)
+}
+
+/// Open a link (e.g. a System Settings page) with the system.
+pub fn open_link(url: &str) -> CmdResult<()> {
+    let status = std::process::Command::new("open")
+        .arg(url)
+        .status()
+        .map_err(err)?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("could not open {url}"))
+    }
 }
 
 /// Show a file or folder in Finder / Explorer / the file manager.
@@ -434,7 +490,22 @@ mod tests {
         assert_eq!(view.inputs[0].name.as_deref(), Some("Guest"));
         assert!(!view.inputs[0].on, "naming doesn't switch it on");
         let view = set_input(&studio, &store, "fake-mic-2", None, Some("".into())).unwrap();
-        assert!(view.inputs.is_empty(), "unnamed and off: forgotten");
+        assert_eq!(view.inputs[0].name, None);
+    }
+
+    #[test]
+    fn adding_and_removing_inputs() {
+        let studio = studio();
+        let (_dir, store) = store();
+        assert!(profiles_state(&studio, &store).unwrap().inputs.is_empty());
+        let view = add_input(&studio, &store, "fake-cam-2").unwrap();
+        assert_eq!(view.inputs.len(), 1);
+        assert!(view.inputs[0].on, "added switched on");
+        let view = set_input(&studio, &store, "fake-cam-2", Some(false), None).unwrap();
+        assert_eq!(view.inputs.len(), 1, "switched off, still added");
+        let view = forget_input(&studio, &store, DeviceKind::Camera, "fake-cam-2").unwrap();
+        assert!(view.inputs.is_empty());
+        assert!(add_input(&studio, &store, "unplugged").is_err());
     }
 
     #[test]
@@ -630,5 +701,36 @@ mod tests {
     #[test]
     fn default_folder_is_named_tinybooth() {
         assert!(default_folder().ends_with("Tinybooth"));
+    }
+
+    #[test]
+    fn allow_access_opens_settings_only_when_not_allowed() {
+        let opened = std::cell::RefCell::new(Vec::new());
+        let open = |url: &str| {
+            opened.borrow_mut().push(url.to_string());
+            Ok(())
+        };
+        let allowed = studio();
+        assert_eq!(
+            allow_access(&allowed, DeviceKind::Screen, open).unwrap(),
+            Permission::Granted
+        );
+        assert!(opened.borrow().is_empty());
+        assert_eq!(permissions(&allowed).camera, Permission::Granted);
+
+        let denied = Studio::new(Box::new(FakeBackend::demo().with_permission(Permission::Denied)));
+        assert_eq!(permissions(&denied).screen, Permission::Denied);
+        let open = |url: &str| {
+            opened.borrow_mut().push(url.to_string());
+            Ok(())
+        };
+        assert_eq!(
+            allow_access(&denied, DeviceKind::Screen, open).unwrap(),
+            Permission::Denied
+        );
+        if cfg!(target_os = "macos") {
+            assert_eq!(opened.borrow().len(), 1);
+            assert!(opened.borrow()[0].ends_with("Privacy_ScreenCapture"));
+        }
     }
 }

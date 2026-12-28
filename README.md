@@ -94,15 +94,18 @@ Run `make install-app` to also copy it into `/Applications`.
 
 ## Using the app
 
-1. Switch on the cameras, microphones and screens you want. Each one opens
-   right away: cameras show a small preview, microphones a level meter, and
-   everything gets a health light (see below).
+1. Click **Add input** and pick the cameras, microphones and screens you
+   want. Only the inputs you add are listed. Each one opens right away:
+   cameras show a small preview, microphones a level meter, and everything
+   gets a health light (see below).
 2. Press the red button (or the space bar).
 3. Press it again to stop. Tinybooth finishes the files and shows you where
    they are.
 
-Only the switch turns an input on or off; clicking elsewhere on its row does
-nothing, so you can't switch a camera off by accident.
+Each input has a switch, so you can leave one out of a take without losing
+its name or settings. Only the switch turns it on or off; clicking elsewhere
+on its row does nothing. To take an input out of the list, hover over it and
+click **×**.
 
 **Camera audio.** Many webcams (and an iPhone used as a camera) have their
 own microphone. For those, a switched-on camera shows **Record audio from
@@ -116,7 +119,7 @@ Everything you set up belongs to the current **profile**, shown at the top
 left ("Default" to begin with). Click its name to switch profiles or to
 create, duplicate, rename or delete one. Each profile remembers:
 
-- **which inputs are switched on**;
+- **which inputs you added, and which are switched on**;
 - **which cameras record their own audio**;
 - **a name for each input.** Hover over an input and click ✎ to name it,
   e.g. "Host". The name is used in the file name (`cam0-host.mov`) and in
@@ -127,7 +130,7 @@ Changes are saved automatically. If an input in the profile isn't plugged
 in, it's shown as *Not connected*. Recording waits until you plug it in or
 switch it off, so a camera can't go missing from a recording unnoticed.
 Plugging a camera into a different USB port is fine: Tinybooth finds it by
-name. **Forget** removes an input you no longer use.
+name. **Remove** takes an unplugged input out of the profile.
 
 Profiles are small JSON files in
 `~/Library/Application Support/Tinybooth/profiles/`, shared with the
@@ -254,9 +257,19 @@ to line up visually in any editor.
 The first time you record a camera, microphone or screen, macOS asks for
 permission. The permission belongs to the app you run Tinybooth from: the
 Tinybooth app itself, or your terminal (Terminal, iTerm, VS Code…) for the
-CLI. If you said no by mistake, open **System Settings → Privacy & Security**,
+CLI. In the app, an input Tinybooth isn't allowed to use says **No
+permission** with an **Allow access…** button: it asks macOS, or, if you
+already said no, opens the right page of System Settings. You can also go
+there yourself: open **System Settings → Privacy & Security**,
 allow the app under **Camera**, **Microphone** or **Screen & System Audio
 Recording**, and restart it. `tinybooth doctor` shows the current state.
+
+**Allowed, but it still won't record?** macOS may be holding on to the
+permission of an older Tinybooth build. Quit Tinybooth, run
+`make reset-permissions` (or `tccutil reset All org.tinybooth.desktop`),
+open it again and allow access when asked. For the screen, macOS then wants
+Tinybooth restarted once more. Apps built with `make bundle` keep their
+permissions across rebuilds.
 
 ## Development
 
