@@ -5,7 +5,8 @@
 #
 # VERSION is without the "v" (0.2.0); SHA256 is the checksum of the release
 # zip (shasum -a 256 Tinybooth-0.2.0-macos-arm64.zip). The Release workflow
-# runs this and pushes the result to the michaelJyee/homebrew-tinybooth tap.
+# runs this after each release and commits Casks/tinybooth.rb to master:
+# this repository doubles as the Homebrew tap.
 set -eu
 
 if [ $# -ne 2 ]; then
