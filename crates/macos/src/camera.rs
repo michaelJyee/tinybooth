@@ -32,10 +32,11 @@ use objc2::{AnyThread, DefinedClass, define_class, msg_send};
 use objc2_av_foundation::{
     AVCaptureConnection, AVCaptureDevice, AVCaptureDeviceDiscoverySession, AVCaptureDeviceInput,
     AVCaptureDevicePosition, AVCaptureDeviceTypeBuiltInWideAngleCamera, AVCaptureDeviceTypeExternal,
-    AVCaptureFileOutput, AVCaptureFileOutputRecordingDelegate, AVCaptureMovieFileOutput, AVCaptureOutput,
-    AVCaptureSession, AVCaptureSessionPreset, AVCaptureSessionPreset1920x1080, AVCaptureSessionPresetHigh,
-    AVCaptureVideoDataOutput, AVCaptureVideoDataOutputSampleBufferDelegate,
-    AVErrorRecordingSuccessfullyFinishedKey, AVMediaTypeVideo,
+    AVCaptureDeviceTypeMicrophone, AVCaptureFileOutput, AVCaptureFileOutputRecordingDelegate,
+    AVCaptureMovieFileOutput, AVCaptureOutput, AVCaptureSession, AVCaptureSessionPreset,
+    AVCaptureSessionPreset1920x1080, AVCaptureSessionPresetHigh, AVCaptureVideoDataOutput,
+    AVCaptureVideoDataOutputSampleBufferDelegate, AVErrorRecordingSuccessfullyFinishedKey, AVMediaTypeAudio,
+    AVMediaTypeVideo,
 };
 use objc2_core_media::{CMSampleBuffer, CMTime, CMVideoFormatDescriptionGetDimensions};
 use objc2_core_video::{
@@ -68,8 +69,10 @@ const DEFAULT_FPS: f64 = 30.0;
 /// `kCVPixelFormatType_32BGRA`.
 const BGRA: u32 = 0x4247_5241;
 
-/// List connected cameras (built-in, USB/UVC, and Continuity cameras).
+/// List connected cameras (built-in, USB/UVC, and Continuity cameras), each
+/// with its own built-in microphone if it has one.
 pub fn list() -> Vec<DeviceInfo> {
+    let mics = microphones();
     // SAFETY: plain AVFoundation queries with valid constant arguments.
     unsafe {
         let types = NSArray::from_slice(&[
@@ -93,7 +96,60 @@ pub fn list() -> Vec<DeviceInfo> {
                 )
                 .with_detail(format!("{}x{}", dims.width, dims.height))
             })
+            .map(|mut camera| {
+                camera.camera_mic = mics
+                    .iter()
+                    .find(|(id, name)| {
+                        tinybooth_core::device::same_hardware(&camera.name, name)
+                            // The Mac's own camera and microphone belong together.
+                            || (camera.name.starts_with("FaceTime") && id == BUILT_IN_MIC)
+                    })
+                    .map(|(id, _)| id.clone());
+                camera
+            })
             .collect()
+    }
+}
+
+/// AVFoundation's id for the Mac's built-in microphone.
+const BUILT_IN_MIC: &str = "BuiltInMicrophoneDevice";
+
+/// Microphones as AVFoundation sees them: (unique id, name).
+fn microphones() -> Vec<(String, String)> {
+    // SAFETY: plain AVFoundation queries with valid constant arguments.
+    unsafe {
+        let types = NSArray::from_slice(&[AVCaptureDeviceTypeMicrophone, AVCaptureDeviceTypeExternal]);
+        AVCaptureDeviceDiscoverySession::discoverySessionWithDeviceTypes_mediaType_position(
+            &types,
+            AVMediaTypeAudio,
+            AVCaptureDevicePosition::Unspecified,
+        )
+        .devices()
+        .iter()
+        .map(|d| (d.uniqueID().to_string(), d.localizedName().to_string()))
+        .collect()
+    }
+}
+
+/// Add the camera's own microphone to `session`, so its sound goes into the
+/// same movie file. Only called when the camera has one and it's wanted.
+///
+/// SAFETY: call while `session` is being configured, on the actor thread.
+unsafe fn add_camera_mic(session: &AVCaptureSession, device: &DeviceInfo, mic_id: &str) -> Result<()> {
+    unsafe {
+        let mic = AVCaptureDevice::deviceWithUniqueID(&NSString::from_str(mic_id))
+            .ok_or_else(|| Error::device(device, "the camera's microphone is not connected any more"))?;
+        let input = AVCaptureDeviceInput::deviceInputWithDevice_error(&mic).map_err(|e| {
+            Error::device(
+                device,
+                format!("cannot open the camera's microphone: {}", describe(&e)),
+            )
+        })?;
+        if !session.canAddInput(&input) {
+            return Err(Error::device(device, "cannot record the camera's microphone"));
+        }
+        session.addInput(&input);
+        Ok(())
     }
 }
 
@@ -356,6 +412,13 @@ impl CameraCapture {
                 return Err(Error::device(&device, "camera is busy (in use by another app?)"));
             }
             session.addInput(&input);
+            if device.records_camera_audio()
+                && let Some(mic_id) = device.camera_mic.as_deref()
+                && let Err(e) = add_camera_mic(&session, &device, mic_id)
+            {
+                session.commitConfiguration();
+                return Err(e);
+            }
 
             let preset: &AVCaptureSessionPreset = match AVCaptureSessionPreset1920x1080 {
                 p if session.canSetSessionPreset(p) => p,
@@ -405,7 +468,17 @@ impl CameraCapture {
 
             let dims = CMVideoFormatDescriptionGetDimensions(&av_device.activeFormat().formatDescription());
             Ok(CameraCapture {
-                resolution: format!("{}x{} @ {:.0} fps", dims.width, dims.height, fps),
+                resolution: format!(
+                    "{}x{} @ {:.0} fps{}",
+                    dims.width,
+                    dims.height,
+                    fps,
+                    if device.records_camera_audio() {
+                        " + audio"
+                    } else {
+                        ""
+                    }
+                ),
                 device,
                 clock,
                 session,

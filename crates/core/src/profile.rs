@@ -72,6 +72,9 @@ pub struct ProfileInput {
     /// Switched on (recorded) in this profile.
     #[serde(default)]
     pub on: bool,
+    /// Cameras: also record the camera's own microphone into its video.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub audio: bool,
 }
 
 /// A profile input together with the connected device it refers to.
@@ -159,7 +162,7 @@ impl Profile {
             .zip(self.matches(devices))
             .map(|(input, pos)| ResolvedInput {
                 input: input.clone(),
-                device: pos.map(|p| devices[p].clone().with_nickname(input.name.as_deref())),
+                device: pos.map(|p| apply(&devices[p], input)),
             })
             .collect()
     }
@@ -169,10 +172,23 @@ impl Profile {
         let mut named = devices.to_vec();
         for (input, pos) in self.inputs.iter().zip(self.matches(devices)) {
             if let Some(p) = pos {
-                named[p] = named[p].clone().with_nickname(input.name.as_deref());
+                named[p] = apply(&named[p], input);
             }
         }
         named
+    }
+
+    /// The switched-on inputs that are connected, set up as the profile says.
+    /// Unlike [`Profile::recording_devices`], unplugged inputs are skipped.
+    pub fn live_devices(&self, devices: &[DeviceInfo]) -> Vec<DeviceInfo> {
+        let mut live: Vec<DeviceInfo> = self
+            .resolve(devices)
+            .into_iter()
+            .filter(|r| r.input.on)
+            .filter_map(|r| r.device)
+            .collect();
+        live.sort_by_key(|d| (d.kind, d.index));
+        live
     }
 
     /// The switched-on inputs as devices to record, in device order, named.
@@ -227,6 +243,7 @@ impl Profile {
                     device_name: device.name.clone(),
                     name: None,
                     on: false,
+                    audio: false,
                 });
                 self.inputs.len() - 1
             }
@@ -247,10 +264,22 @@ impl Profile {
         self.input_mut(device, devices).name = name.and_then(clean_name);
     }
 
-    /// Drop inputs that are off and unnamed: they carry no information.
-    pub fn tidy(&mut self) {
-        self.inputs.retain(|i| i.on || i.name.is_some());
+    /// Record (or not) a camera's own microphone into its video file.
+    pub fn set_audio(&mut self, device: &DeviceInfo, devices: &[DeviceInfo], audio: bool) {
+        self.input_mut(device, devices).audio = audio;
     }
+
+    /// Drop inputs that carry no information (off, unnamed, default settings).
+    pub fn tidy(&mut self) {
+        self.inputs.retain(|i| i.on || i.name.is_some() || i.audio);
+    }
+}
+
+/// `device` set up as `input` says: its name, and camera audio.
+fn apply(device: &DeviceInfo, input: &ProfileInput) -> DeviceInfo {
+    let mut d = device.clone().with_nickname(input.name.as_deref());
+    d.record_audio = input.audio && d.kind == DeviceKind::Camera && d.camera_mic.is_some();
+    d
 }
 
 /// Reads and writes profiles, one JSON file each, in a folder.
@@ -505,6 +534,36 @@ mod tests {
         let named = p.name_devices(&devices);
         assert_eq!(named[1].display_name(), "Left");
         assert_eq!(named[2].display_name(), "Right");
+    }
+
+    #[test]
+    fn camera_audio_is_only_used_when_the_camera_has_a_mic() {
+        let mut devices = devices();
+        devices[1].camera_mic = Some("usb-cam-a-mic".into());
+        let mut p = Profile::new("Audio");
+        for i in [0, 1] {
+            p.set_on(&devices[i].clone(), &devices, true);
+            p.set_audio(&devices[i].clone(), &devices, true);
+        }
+        let live = p.live_devices(&devices);
+        assert!(!live[0].records_camera_audio(), "cam0 has no mic");
+        assert!(live[1].records_camera_audio());
+        p.set_on(&devices[1].clone(), &devices, false);
+        p.tidy();
+        assert_eq!(p.inputs.len(), 2, "kept: it still remembers the audio choice");
+    }
+
+    #[test]
+    fn live_devices_skip_unplugged_inputs() {
+        let all = devices();
+        let profile = podcast(&all);
+        let without_cam1: Vec<_> = all.iter().filter(|d| d.label() != "cam1").cloned().collect();
+        let labels: Vec<_> = profile
+            .live_devices(&without_cam1)
+            .iter()
+            .map(|d| d.label())
+            .collect();
+        assert_eq!(labels, ["cam0", "mic0"]);
     }
 
     #[test]

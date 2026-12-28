@@ -101,6 +101,15 @@ Run `make install-app` to also copy it into `/Applications`.
 3. Press it again to stop. Tinybooth finishes the files and shows you where
    they are.
 
+Only the switch turns an input on or off; clicking elsewhere on its row does
+nothing, so you can't switch a camera off by accident.
+
+**Camera audio.** Many webcams (and an iPhone used as a camera) have their
+own microphone. For those, a switched-on camera shows **Record audio from
+this camera**: tick it to record that microphone's sound into the camera's
+video file. It's off by default, as you usually record a better microphone
+separately. A camera with no microphone of its own doesn't show the box.
+
 ### Profiles
 
 Everything you set up belongs to the current **profile**, shown at the top
@@ -108,6 +117,7 @@ left ("Default" to begin with). Click its name to switch profiles or to
 create, duplicate, rename or delete one. Each profile remembers:
 
 - **which inputs are switched on**;
+- **which cameras record their own audio**;
 - **a name for each input.** Hover over an input and click ✎ to name it,
   e.g. "Host". The name is used in the file name (`cam0-host.mov`) and in
   `session.json`. Leave it blank to go back to the device's own name;

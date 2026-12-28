@@ -25,6 +25,7 @@
     ["fake-screen-0", "screen", 0, "Built-in Display", "3024x1964"],
   ].map(([id, kind, index, name, detail]) => ({
     id, kind, name, detail,
+    has_audio: id === "fake-cam-1",
     label: ({ camera: "cam", microphone: "mic", screen: "screen" })[kind] + index,
   }));
 
@@ -48,7 +49,7 @@
       name: "Podcast",
       folder: "/Users/you/Movies/Podcast",
       inputs: [
-        input("fake-cam-0", "Host"), input("fake-cam-1", "Guest"), input("fake-mic-0", "Host"),
+        input("fake-cam-0", "Host"), { ...input("fake-cam-1", "Guest"), audio: true }, input("fake-mic-0", "Host"),
         input("fake-mic-1", "Guest"), input("fake-mic-2", "Room", false),
         { kind: "camera", device_id: "gone", device_name: "Old Webcam", name: "Wide shot", on: false },
       ],
@@ -67,7 +68,7 @@
     };
   };
   const taken = (name) => Object.keys(profiles).some((n) => n.toLowerCase() === name.toLowerCase());
-  const tidy = (p) => { p.inputs = p.inputs.filter((i) => i.on || i.name); };
+  const tidy = (p) => { p.inputs = p.inputs.filter((i) => i.on || i.name || i.audio); };
 
   let session = null;
   let armed = [];
@@ -167,6 +168,18 @@
       tidy(p);
       return view();
     },
+    set_camera_audio: ({ id, audio }) => {
+      const p = profiles[active];
+      const d = devices.find((x) => x.id === id);
+      let input = p.inputs.find((i) => i.device_id === id);
+      if (!input) {
+        input = { kind: d.kind, device_id: id, device_name: d.name, name: null, on: false };
+        p.inputs.push(input);
+      }
+      input.audio = audio;
+      tidy(p);
+      return view();
+    },
     forget_input: ({ kind, deviceId }) => {
       const p = profiles[active];
       p.inputs = p.inputs.filter((i) => !(i.kind === kind && i.device_id === deviceId));
@@ -239,6 +252,12 @@
       field.value = "Wide";
       field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
       setTimeout(() => document.querySelector('[data-rename="fake-mic-2"]').click(), 300);
+    }, 500));
+  }
+  // #renamecam: start renaming the switched-on camera "Guest" (cam1).
+  if (opts.has("renamecam")) {
+    window.addEventListener("load", () => setTimeout(() => {
+      document.querySelector('[data-rename="fake-cam-1"]').click();
     }, 500));
   }
   // #dialog: open the "New profile" dialog.

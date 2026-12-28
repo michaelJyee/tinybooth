@@ -165,7 +165,7 @@ impl Studio {
 
     /// [`Studio::ensure_permission`] for every kind in `devices`.
     pub fn ensure_permissions(&self, devices: &[DeviceInfo]) -> Result<()> {
-        let mut kinds: Vec<DeviceKind> = devices.iter().map(|d| d.kind).collect();
+        let mut kinds: Vec<DeviceKind> = devices.iter().flat_map(needs_permission).collect();
         kinds.sort();
         kinds.dedup();
         kinds.into_iter().try_for_each(|k| self.ensure_permission(k))
@@ -187,23 +187,25 @@ impl Studio {
         let mut problems = Vec::new();
 
         // Close what's no longer wanted (dropping a source closes it).
+        // A camera whose audio setting changed is re-opened.
         state
             .armed
-            .retain(|(d, _)| devices.iter().any(|w| w.id == d.id && w.kind == d.kind));
+            .retain(|(d, _)| devices.iter().any(|w| same_setup(w, d)));
 
         // Check permissions once per kind, then open what's missing in parallel.
         let mut to_open: Vec<DeviceInfo> = Vec::new();
         let mut denied: Vec<DeviceKind> = Vec::new();
         for device in devices {
-            let already = state
-                .armed
-                .iter()
-                .any(|(d, _)| d.id == device.id && d.kind == device.kind);
-            if already || denied.contains(&device.kind) {
+            let already = state.armed.iter().any(|(d, _)| same_setup(d, device));
+            let kinds = needs_permission(device);
+            if already || kinds.iter().any(|k| denied.contains(k)) {
                 continue;
             }
-            if let Err(e) = self.ensure_permission(device.kind) {
-                denied.push(device.kind);
+            if let Some((kind, e)) = kinds
+                .iter()
+                .find_map(|&k| self.ensure_permission(k).err().map(|e| (k, e)))
+            {
+                denied.push(kind);
                 problems.push(e);
                 continue;
             }
@@ -219,11 +221,7 @@ impl Studio {
         // Keep the caller's order (and its numbering).
         let mut ordered = Vec::with_capacity(state.armed.len());
         for device in devices {
-            if let Some(pos) = state
-                .armed
-                .iter()
-                .position(|(d, _)| d.id == device.id && d.kind == device.kind)
-            {
+            if let Some(pos) = state.armed.iter().position(|(d, _)| same_setup(d, device)) {
                 let (_, source) = state.armed.swap_remove(pos);
                 ordered.push((device.clone(), source));
             }
@@ -409,6 +407,21 @@ pub fn default_output_root() -> PathBuf {
     }
 }
 
+/// Same device, opened the same way (so an open one can be reused).
+fn same_setup(a: &DeviceInfo, b: &DeviceInfo) -> bool {
+    a.id == b.id && a.kind == b.kind && a.records_camera_audio() == b.records_camera_audio()
+}
+
+/// The permissions needed to open `device`: a camera recording its own
+/// microphone needs microphone permission too.
+fn needs_permission(device: &DeviceInfo) -> Vec<DeviceKind> {
+    if device.records_camera_audio() {
+        vec![device.kind, DeviceKind::Microphone]
+    } else {
+        vec![device.kind]
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -504,6 +517,23 @@ mod tests {
         studio.release();
         assert!(studio.status().tracks.is_empty());
         assert_eq!(log.count("close"), 3);
+    }
+
+    #[test]
+    fn turning_camera_audio_on_reopens_the_camera() {
+        let backend = FakeBackend::demo();
+        let log = backend.log();
+        let studio = Studio::new(Box::new(backend));
+        let mut cam = ids(&studio, &["cam0"]);
+        cam[0].camera_mic = Some("fake-mic-0".into());
+        studio.select(&cam).unwrap();
+        studio.select(&cam).unwrap();
+        assert_eq!(log.count("open"), 1, "same setup: reused");
+
+        cam[0].record_audio = true;
+        studio.select(&cam).unwrap();
+        assert_eq!(log.count("open"), 2, "audio changed: opened again");
+        assert_eq!(log.count("close"), 1);
     }
 
     #[test]

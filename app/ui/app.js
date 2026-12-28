@@ -404,18 +404,35 @@ function deviceRow(d) {
   const preview = on && d.kind === "camera" && state.previews
     ? `<div class="preview ${url ? "" : "waiting"}"><img data-preview="${escapeHtml(d.id)}" alt="" ${url ? `src="${url}"` : ""}></div>`
     : "";
+  // Only the switch turns a device on or off; the rest of the row is inert.
   return `
-    <label class="row ${on ? "on" : "off"}">
-      <input type="checkbox" data-id="${escapeHtml(d.id)}" ${on ? "checked" : ""}>
-      <span class="switch"></span>
+    <div class="row ${on ? "on" : "off"}">
+      <label class="toggle" title="${on ? "Switch off" : "Switch on"}">
+        <input type="checkbox" data-id="${escapeHtml(d.id)}" ${on ? "checked" : ""}
+               aria-label="Record ${escapeHtml(nameOf(d) || d.name)}">
+        <span class="switch"></span>
+      </label>
       <span class="live-dot"></span>
       <span class="row-text">
         <div class="row-name">${nameHtml(d)}</div>
         <div class="row-detail">${detail}</div>
+        ${on ? audioCheck(d) : ""}
         ${preview}
       </span>
       ${meter}
       <span class="tag">${escapeHtml(d.label)}</span>
+    </div>`;
+}
+
+// Cameras with their own microphone: record its sound into the video file.
+function audioCheck(device) {
+  if (device.kind !== "camera" || !device.has_audio) return "";
+  const audio = Boolean(inputFor(device)?.audio);
+  return `
+    <label class="audio-check">
+      <input type="checkbox" data-audio="${escapeHtml(device.id)}" ${audio ? "checked" : ""}
+             ${state.recording ? "disabled" : ""}>
+      Record audio from this camera
     </label>`;
 }
 
@@ -474,6 +491,8 @@ function render() {
 }
 
 function onToggle(event) {
+  const audio = event.target.closest("input[data-audio]");
+  if (audio) return setCameraAudio(audio.dataset.audio, audio.checked);
   const input = event.target.closest("input[data-id]");
   if (!input || state.recording) return;
   const id = input.dataset.id;
@@ -488,13 +507,20 @@ function onToggle(event) {
   changeProfile("set_input", { id, on });
 }
 
+function setCameraAudio(id, audio) {
+  if (state.recording) return;
+  const device = state.devices.find((d) => d.id === id);
+  const existing = inputFor(device);
+  if (existing) existing.audio = audio;
+  // Saving re-applies the profile, which re-opens the camera with (or without) audio.
+  changeProfile("set_camera_audio", { id, audio });
+}
+
 function onSourcesClick(event) {
   const target = event.target;
   if (target.closest("[data-action=previews]")) return togglePreviews();
   const rename = target.closest("[data-rename]");
   if (rename) {
-    // The row is a <label>: don't let this click toggle the switch.
-    event.preventDefault();
     if (state.recording) return;
     state.editing = rename.dataset.rename;
     render();
@@ -505,7 +531,6 @@ function onSourcesClick(event) {
     changeProfile("forget_input", { kind: forget.dataset.kind, deviceId: forget.dataset.forget });
     return;
   }
-  if (target.closest(".name-edit")) event.preventDefault();
 }
 
 function finishRename(editor, keep) {

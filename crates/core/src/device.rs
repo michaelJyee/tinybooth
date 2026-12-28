@@ -86,6 +86,13 @@ pub struct DeviceInfo {
     /// file names and `session.json` instead of the device's own name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nickname: Option<String>,
+    /// Cameras only: the system id of the camera's own built-in microphone,
+    /// if it has one (e.g. most USB webcams, an iPhone via Continuity).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camera_mic: Option<String>,
+    /// Cameras only: also record the camera's microphone into its video file.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub record_audio: bool,
 }
 
 impl DeviceInfo {
@@ -98,7 +105,14 @@ impl DeviceInfo {
             name: name.into(),
             detail: None,
             nickname: None,
+            camera_mic: None,
+            record_audio: false,
         }
+    }
+
+    /// Will this camera's own microphone be recorded into its video file?
+    pub fn records_camera_audio(&self) -> bool {
+        self.kind == DeviceKind::Camera && self.record_audio && self.camera_mic.is_some()
     }
 
     /// Builder-style helper to attach [`DeviceInfo::nickname`]. Blank names
@@ -126,6 +140,25 @@ impl DeviceInfo {
     pub fn label(&self) -> String {
         format!("{}{}", self.kind.short(), self.index)
     }
+}
+
+/// Does the microphone named `mic` belong to the camera named `camera`?
+///
+/// macOS lists a webcam's built-in mic as a separate device, usually under
+/// the same name ("Insta360 Link 2" twice) or with "Camera"/"Microphone"
+/// swapped ("Sam's iPhone Camera" / "Sam's iPhone Microphone"). Compare the
+/// names with those words removed.
+pub fn same_hardware(camera: &str, mic: &str) -> bool {
+    const GENERIC: [&str; 7] = ["camera", "webcam", "video", "microphone", "mic", "audio", "input"];
+    let words = |name: &str| -> Vec<String> {
+        name.to_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty() && !GENERIC.contains(w))
+            .map(String::from)
+            .collect()
+    };
+    let (c, m) = (words(camera), words(mic));
+    !c.is_empty() && c == m
 }
 
 /// Group devices by kind (cameras, then microphones, then screens) while
@@ -202,5 +235,21 @@ mod tests {
     fn serializes_kind_in_lowercase() {
         let json = serde_json::to_string(&DeviceKind::Microphone).unwrap();
         assert_eq!(json, "\"microphone\"");
+    }
+
+    #[test]
+    fn pairs_cameras_with_their_own_microphones() {
+        assert!(same_hardware("Insta360 Link 2", "Insta360 Link 2"));
+        assert!(same_hardware(
+            "michael's iPhone Camera",
+            "michael\u{2019}s iPhone Microphone"
+        ));
+        assert!(same_hardware("Logitech BRIO", "Logitech BRIO Audio"));
+        assert!(!same_hardware("FaceTime HD Camera", "MacBook Pro Microphone"));
+        assert!(!same_hardware("Insta360 Virtual Camera", "Insta360 Link 2"));
+        assert!(
+            !same_hardware("Camera", "Microphone"),
+            "generic names never match"
+        );
     }
 }

@@ -131,6 +131,7 @@ fn devices(studio: &Studio, out: &mut Output, json: bool) -> Result<()> {
                 serde_json::json!({
                     "label": d.label(), "kind": d.kind, "index": d.index,
                     "name": d.name, "id": d.id, "detail": d.detail,
+                    "has_audio": d.camera_mic.is_some(),
                 })
             })
             .collect();

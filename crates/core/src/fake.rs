@@ -88,7 +88,11 @@ impl FakeBackend {
         };
         FakeBackend::new(vec![
             cam("fake-cam-0", "Built-in Camera"),
-            cam("fake-cam-1", "USB Camera A"),
+            // A webcam with its own microphone (like most USB webcams).
+            DeviceInfo {
+                camera_mic: Some("fake-mic-1".into()),
+                ..cam("fake-cam-1", "USB Camera A")
+            },
             cam("fake-cam-2", "USB Camera B"),
             mic("fake-mic-0", "Built-in Microphone"),
             mic("fake-mic-1", "USB Microphone A"),

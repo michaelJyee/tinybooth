@@ -165,9 +165,29 @@ fn status(studio: State<'_, SharedStudio>) -> Status {
 }
 
 #[tauri::command]
-async fn select_devices(studio: State<'_, SharedStudio>, ids: Vec<String>) -> CmdResult<Vec<String>> {
-    let studio = studio.inner().clone();
-    blocking(move || commands::select_devices(&studio, &ids)).await
+async fn select_devices(
+    studio: State<'_, SharedStudio>,
+    profiles: State<'_, SharedProfiles>,
+    ids: Vec<String>,
+) -> CmdResult<Vec<String>> {
+    with_profiles(&studio, &profiles, move |s, p| {
+        commands::select_devices(s, p, &ids)
+    })
+    .await
+}
+
+/// Record (or not) a camera's own microphone with its video.
+#[tauri::command]
+async fn set_camera_audio(
+    studio: State<'_, SharedStudio>,
+    profiles: State<'_, SharedProfiles>,
+    id: String,
+    audio: bool,
+) -> CmdResult<ProfilesView> {
+    with_profiles(&studio, &profiles, move |s, p| {
+        commands::set_camera_audio(s, p, &id, audio)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -236,6 +256,7 @@ fn main() {
             rename_profile,
             delete_profile,
             set_input,
+            set_camera_audio,
             forget_input,
             set_folder,
             delete_take,
