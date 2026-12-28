@@ -17,14 +17,14 @@ your face and voice, an interview. There are no scenes or layouts to set up.
 You pick your sources, press record, and get clean separate files.
 
 ```
-~/Movies/Tinybooth/2026-12-28_14-30-05/
-  cam0-insta360-link-2.mov           ← 1080p H.264, hardware encoded
-  cam1-facetime-hd-camera.mov
-  cam2-iphone-camera.mov
-  mic0-shure-mv7.wav                 ← uncompressed 32-bit float
-  mic1-macbook-pro-microphone.wav
-  mic2-usb-microphone.wav
-  screen0-external-display-1.mov     ← up to 4K @ 30 fps
+~/Movies/Podcast/2026-12-28_14-30-05/
+  cam0-host.mov                      ← 1080p H.264, hardware encoded
+  cam1-guest.mov                       (named after your inputs: "Host", "Guest", …)
+  cam2-wide.mov
+  mic0-host.wav                      ← uncompressed 32-bit float
+  mic1-guest.wav
+  mic2-room.wav
+  screen0-slides.mov                 ← up to 4K @ 30 fps
   session.json                       ← when each track started, to line them up
 ```
 
@@ -39,6 +39,9 @@ You pick your sources, press record, and get clean separate files.
 - **Crash-tolerant.** Video files are written in 2-second fragments and the
   WAV header is updated every 2 seconds, so a crash or power cut loses
   seconds, not the session.
+- **Profiles.** Save setups like "Podcast" or "Screen tutorial": which
+  inputs are on, a name for each ("Host", "Guest"), and where recordings go.
+  Switch between them in one click. File names use your input names.
 - **Desktop app and command line.** A small, simple window, plus a
   `tinybooth` command for scripts and terminal users.
 - **Live health light for every input.** Green: all data is arriving.
@@ -98,8 +101,27 @@ Run `make install-app` to also copy it into `/Applications`.
 3. Press it again to stop. Tinybooth finishes the files and shows you where
    they are.
 
-Click **Saves to …** to choose a different folder. Your choices are
-remembered next time.
+### Profiles
+
+Everything you set up belongs to the current **profile**, shown at the top
+left ("Default" to begin with). Click its name to switch profiles or to
+create, duplicate, rename or delete one. Each profile remembers:
+
+- **which inputs are switched on**;
+- **a name for each input.** Hover over an input and click ✎ to name it,
+  e.g. "Host". The name is used in the file name (`cam0-host.mov`) and in
+  `session.json`. Leave it blank to go back to the device's own name;
+- **where recordings go.** Click **saves to …** to change the folder.
+
+Changes are saved automatically. If an input in the profile isn't plugged
+in, it's shown as *Not connected*. Recording waits until you plug it in or
+switch it off, so a camera can't go missing from a recording unnoticed.
+Plugging a camera into a different USB port is fine: Tinybooth finds it by
+name. **Forget** removes an input you no longer use.
+
+Profiles are small JSON files in
+`~/Library/Application Support/Tinybooth/profiles/`, shared with the
+command line. You can back them up or copy them to another Mac.
 
 ### The health light
 
@@ -151,6 +173,15 @@ tinybooth record cam mic -o ~/Desktop/podcast
 
 # Screen + one mic, stop automatically after 10 minutes
 tinybooth record screen mic:shure --duration 10m
+
+# Record a profile set up in the app (its inputs, names and folder)
+tinybooth record --profile Podcast
+
+# Only some of a profile's inputs, still with the profile's names
+tinybooth record --profile Podcast cam:0 mic:0
+
+# List profiles and whether their inputs are connected
+tinybooth profiles
 
 # Check permissions and devices
 tinybooth doctor

@@ -261,6 +261,7 @@ they only run with `cargo test -- --ignored`.
 | [`manifest.rs`](../crates/core/src/manifest.rs) | `session.json`: its fields, reading and writing (atomically). |
 | [`studio.rs`](../crates/core/src/studio.rs) | `Studio`: a thread-safe wrapper holding the backend, the switched-on ("armed") devices and at most one running session; checks permissions; reports `Status` (level, health, preview number per device) for the UI. |
 | [`health.rs`](../crates/core/src/health.rs) | The green/yellow/red rules (`classify`), the lock-free `HealthMeter` capture code reports to, and `GapDetector`, which spots missing data from timestamps. See [section 6](#6-health-and-previews). |
+| [`profile.rs`](../crates/core/src/profile.rs) | `Profile` (inputs to record, a name for each, the output folder), matching saved inputs to connected devices, and `ProfileStore`, which keeps one JSON file per profile. See [Profiles](#profiles) below. |
 | [`preview.rs`](../crates/core/src/preview.rs) | `PreviewSlot` (the newest preview image of a camera) and the BGRA→JPEG encoder. |
 | [`level.rs`](../crates/core/src/level.rs) | Audio peak / dBFS math and a lock-free `LevelMeter`. |
 | [`fake.rs`](../crates/core/src/fake.rs) | `FakeBackend`: pretend devices, failures you can switch on, and an event log for tests. |
@@ -336,7 +337,9 @@ using the system's own web view, and lets its JavaScript call Rust functions.
   HTML/CSS/JS, no framework, no build step.
 - `src/main.rs`: registers the commands JavaScript can call
   (`list_devices`, `select_devices`, `start_recording`, `stop_recording`,
-  `status`, `preview`, `set_previews`, …). It also
+  `status`, `preview`, `set_previews`, and the profile commands
+  `profiles_state`, `switch_profile`, `create_profile`, `set_input`, …).
+  Profile commands share one lock, so edits happen one at a time. It also
   makes sure quitting during a recording finishes the files first.
 - `src/commands.rs`: what those commands do, as plain testable functions.
 - `tauri.conf.json`: window size, app name, bundle settings.
@@ -368,6 +371,32 @@ a small JPEG as a `data:` URL.
 
 ---
 
+### Profiles
+
+A profile ([`profile.rs`](../crates/core/src/profile.rs)) is saved to disk
+by Rust, never only in the web page, so the app and the CLI see the same
+profiles. The UI never edits a profile itself: it calls a command such as
+`set_input`, Rust loads the current profile, changes it, saves it and sends
+the new version back, and the page redraws from that (`applyProfile` in
+`app.js`).
+
+**Finding devices again.** A profile stores each input's system id *and* its
+device name. `Profile::resolve` first matches every input by exact id, then
+matches any left over by name (among devices not already claimed). So a
+camera plugged into another USB port is still "Guest", and two identical
+cameras keep their own names as long as they stay in their ports.
+
+**Names in files.** `Profile::recording_devices` returns the devices to
+record with `DeviceInfo::nickname` set to the input's name. The session
+names files with `nickname`, falling back to the device name
+(`naming::track_file_name`), and writes both names to `session.json`.
+
+The fake app (`TINYBOOTH_FAKE=1`) keeps its profiles in a separate
+`profiles-fake` folder, and tests use temporary folders
+(`TINYBOOTH_CONFIG_DIR`), so neither ever touches your real profiles.
+
+---
+
 ## 4. What happens when you press record
 
 Following one click through the code:
@@ -377,11 +406,12 @@ Following one click through the code:
    through the backend. On macOS this is where a camera starts, the slowest
    step, so it's already done by the time you press record. Switching a
    device off closes it.
-1. **UI** (`app.js` → `start()`): collects the ids of the switched-on
-   devices and calls `invoke("start_recording", { ids, folder })`.
+1. **UI** (`app.js` → `start()`): waits for any profile change still being
+   saved, then calls `invoke("start_recording")`.
 2. **App** (`main.rs`): moves the work to a background thread and calls
-   `commands::start_recording`, which looks the ids up with
-   `Studio::resolve_ids`.
+   `commands::start_recording`. It loads the current profile and asks it
+   for the devices to record (`Profile::recording_devices`, which fails
+   clearly if one is unplugged) and its folder.
 3. **Studio** (`studio.rs` → `start`): locks its state (so two recordings
    can't start at once), checks OS permissions for every kind being
    recorded, opens any device that isn't open yet (the CLI's case), and
@@ -625,6 +655,10 @@ sources are expected to behave.
 - **Session**: one press of record: a folder, several tracks, a manifest.
 - **Track**: one device's file within a session.
 - **Manifest**: `session.json`, describing the session's tracks and offsets.
+- **Profile**: a saved setup: which inputs are on, a name for each, and
+  where recordings go.
+- **Nickname**: an input's name from the profile ("Host"), used in file
+  names instead of the device name.
 - **Studio**: the object the CLI and app talk to; owns the backend, the
   switched-on devices and the current session.
 - **Selector**: a parsed source choice like `cam:0` or `mic:shure`.

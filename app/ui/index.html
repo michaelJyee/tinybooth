@@ -14,17 +14,47 @@
   <div class="titlebar" data-tauri-drag-region></div>
 
   <header class="top" data-tauri-drag-region>
-    <div data-tauri-drag-region>
+    <div class="top-text" data-tauri-drag-region>
       <h1 data-tauri-drag-region>Tinybooth</h1>
-      <button class="folder" id="folder" title="Change where recordings are saved">
-        <span class="folder-label">Saves to</span>
-        <span class="folder-path" id="folder-path">…</span>
-      </button>
+      <div class="profile-line" data-tauri-drag-region>
+        <button class="profile-button" id="profile-button" aria-haspopup="menu" aria-expanded="false"
+                title="Switch, create or rename profiles">
+          <span id="profile-name">…</span>
+          <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5l3 3 3-3" /></svg>
+        </button>
+        <button class="folder" id="folder" title="Change where this profile saves recordings">
+          <span class="folder-label">saves to</span>
+          <span class="folder-path" id="folder-path">…</span>
+        </button>
+      </div>
     </div>
     <button class="icon-button" id="refresh" title="Refresh devices" aria-label="Refresh devices">
       <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M15.6 7.5A6 6 0 1 0 16 11" /><path d="M16 3.5v4h-4" /></svg>
     </button>
   </header>
+
+  <!-- Profile menu (opened by the profile button). -->
+  <div class="menu" id="profile-menu" role="menu" hidden>
+    <div id="profile-list"></div>
+    <hr>
+    <button role="menuitem" data-menu="new">New profile…</button>
+    <button role="menuitem" data-menu="duplicate">Duplicate…</button>
+    <button role="menuitem" data-menu="rename">Rename…</button>
+    <button role="menuitem" data-menu="delete" class="danger">Delete…</button>
+  </div>
+
+  <!-- A small dialog for typing a name or confirming (the web view has no prompt()). -->
+  <div class="backdrop" id="dialog" hidden>
+    <form class="dialog" id="dialog-form" method="dialog">
+      <h3 id="dialog-title"></h3>
+      <p id="dialog-text" hidden></p>
+      <input id="dialog-input" type="text" maxlength="60" autocomplete="off" spellcheck="false">
+      <div class="dialog-buttons">
+        <button type="button" class="secondary" id="dialog-cancel">Cancel</button>
+        <button type="submit" class="primary" id="dialog-ok">OK</button>
+      </div>
+    </form>
+  </div>
 
   <div class="banner" id="banner" role="alert" hidden>
     <span id="banner-text"></span>

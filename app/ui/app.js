@@ -1,13 +1,18 @@
 // Tinybooth window logic. Plain JavaScript, no build step.
 //
 // Talks to Rust through `invoke(command, args)`; see app/src/main.rs for the
-// list of commands. Selected devices, the output folder and the preview
-// setting are remembered between launches in localStorage.
+// list of commands.
 //
-// Switching a device on opens it right away (`select_devices`), so while it
-// is on the window shows its health light, data rate, level meter (mics) and
-// a small preview (cameras). `status` is polled a few times a second for that;
-// preview images are only fetched when a new one is available.
+// Profiles. Everything you set up (which inputs are on, what they're called,
+// where recordings go) belongs to the current *profile*, which Rust saves to
+// disk; the CLI can use the same profiles. `state.profile` is the latest copy
+// Rust sent back. Every change goes through Rust, which returns the updated
+// profile, and is queued so changes happen in order (`queue`).
+//
+// Live view. Switching an input on opens the device right away
+// (`select_devices`), so the window shows its health light, data rate, level
+// meter (mics) and a small preview (cameras). `status` is polled a few times
+// a second; preview images are only fetched when a new one is available.
 
 "use strict";
 
@@ -31,17 +36,18 @@ const HEALTH_TITLES = {
 
 const state = {
   devices: [],
-  selected: new Set(load("selected", [])),
-  folder: load("folder", null),
+  profile: null, // { name, folder, inputs: [{kind, device_id, device_name, name, on, connected}], all }
   previews: load("previews", true),
   recording: false,
   busy: false,
   lastDir: null,
   poll: null,
   polling: false,
-  // Device switching runs one request at a time, in order.
-  selectChain: Promise.resolve(),
-  selecting: 0,
+  // Profile changes and device switching run one at a time, in order.
+  chain: Promise.resolve(),
+  pending: 0,
+  // Which input is being renamed (device id), if any.
+  editing: null,
   // Latest per-device status and preview, so re-rendering doesn't flicker.
   tracks: {},
   previewSeq: {},
@@ -102,9 +108,254 @@ function formatBits(bps) {
   return `${Math.round(bps / 1e3)} kb/s`;
 }
 
+function showError(message) {
+  // Rust error messages start lowercase; capitalize for display.
+  $("banner-text").textContent = capitalize(message);
+  $("banner").hidden = false;
+}
+
+function hideError() {
+  $("banner").hidden = true;
+}
+
+/** Run `work` after every earlier queued change; errors go to the banner. */
+function queue(work) {
+  state.pending += 1;
+  state.chain = state.chain.then(async () => {
+    try {
+      await work();
+    } catch (e) {
+      showError(e);
+    } finally {
+      state.pending -= 1;
+    }
+  });
+  return state.chain;
+}
+
+// ---------------------------------------------------------------- profile --
+
+/** The profile input for a connected device, if the profile has one. */
+function inputFor(device) {
+  return state.profile?.inputs.find((i) => i.connected === device.id);
+}
+
+function isOn(device) {
+  return !!inputFor(device)?.on;
+}
+
+/** The user's name for a device, or "". */
+function nameOf(device) {
+  return inputFor(device)?.name || "";
+}
+
+function selectedDevices() {
+  return state.devices.filter(isOn);
+}
+
+/** Profile inputs whose device isn't connected. */
+function missingInputs(kind) {
+  return (state.profile?.inputs || []).filter((i) => !i.connected && (!kind || i.kind === kind));
+}
+
+/** Take a profile Rust sent back, redraw, and open/close devices to match. */
+function applyProfile(view) {
+  const before = new Set(selectedDevices().map((d) => d.id));
+  state.profile = view;
+  for (const id of before) {
+    if (!state.devices.some((d) => d.id === id && isOn(d))) forgetLive(id);
+  }
+  renderProfile();
+  render();
+  syncSelection();
+}
+
+/** Ask Rust to change the profile with `command`, then apply the result. */
+function changeProfile(command, args) {
+  return queue(async () => applyProfile(await invoke(command, args)));
+}
+
+function renderProfile() {
+  if (!state.profile) return;
+  $("profile-name").textContent = state.profile.name;
+  $("folder-path").textContent = tildePath(state.profile.folder);
+  $("folder").title = state.profile.folder;
+}
+
+// Open the switched-on devices (for preview + health) and close the others.
+function syncSelection() {
+  const ids = selectedDevices().map((d) => d.id);
+  queue(async () => {
+    const problems = await invoke("select_devices", { ids });
+    if (problems.length) showError(problems.join("\n"));
+  });
+  ensurePolling();
+}
+
+function forgetLive(id) {
+  delete state.tracks[id];
+  delete state.previewUrl[id];
+  delete state.previewSeq[id];
+}
+
+// One-time move of settings from before profiles existed (kept in localStorage).
+async function migrateOldSettings() {
+  const selected = load("selected", null);
+  const folder = load("folder", null);
+  if (!selected && !folder) return;
+  const profile = state.profile;
+  if (profile.inputs.length === 0 && profile.all.length === 1) {
+    for (const id of selected || []) {
+      if (state.devices.some((d) => d.id === id)) {
+        state.profile = await invoke("set_input", { id, on: true });
+      }
+    }
+    if (folder) state.profile = await invoke("set_folder", { folder });
+  }
+  try {
+    localStorage.removeItem("tinybooth.selected");
+    localStorage.removeItem("tinybooth.folder");
+  } catch {
+    /* ignore */
+  }
+}
+
+// ------------------------------------------------------------ profile menu --
+
+function openMenu() {
+  if (state.recording || state.busy) return;
+  const list = $("profile-list");
+  list.innerHTML = state.profile.all.map((name) => {
+    const current = name === state.profile.name;
+    return `<button role="menuitemradio" aria-checked="${current}" data-profile="${escapeHtml(name)}">
+        <span class="check">${current ? "✓" : ""}</span>${escapeHtml(name)}</button>`;
+  }).join("");
+  const menu = $("profile-menu");
+  const anchor = $("profile-button").getBoundingClientRect();
+  menu.style.top = `${anchor.bottom + 6}px`;
+  menu.style.left = `${anchor.left}px`;
+  menu.hidden = false;
+  $("profile-button").setAttribute("aria-expanded", "true");
+}
+
+function closeMenu() {
+  $("profile-menu").hidden = true;
+  $("profile-button").setAttribute("aria-expanded", "false");
+}
+
+async function onMenu(event) {
+  const item = event.target.closest("button");
+  if (!item) return;
+  closeMenu();
+  const current = state.profile.name;
+  if (item.dataset.profile) {
+    if (item.dataset.profile !== current) switchTo(item.dataset.profile);
+    return;
+  }
+  switch (item.dataset.menu) {
+    case "new": {
+      const name = await ask({ title: "New profile", placeholder: "e.g. Podcast", ok: "Create" });
+      if (name) await changeProfile("create_profile", { name, duplicate: false });
+      break;
+    }
+    case "duplicate": {
+      const name = await ask({ title: `Duplicate “${current}”`, value: `${current} copy`, ok: "Duplicate" });
+      if (name) await changeProfile("create_profile", { name, duplicate: true });
+      break;
+    }
+    case "rename": {
+      const name = await ask({ title: "Rename profile", value: current, ok: "Rename" });
+      if (name && name !== current) await changeProfile("rename_profile", { name });
+      break;
+    }
+    case "delete": {
+      const yes = await ask({
+        title: `Delete “${current}”?`,
+        text: "Its inputs, names and folder setting are removed. Recordings already made are not touched.",
+        ok: "Delete",
+        danger: true,
+        input: false,
+      });
+      if (yes) await changeProfile("delete_profile", {});
+      break;
+    }
+  }
+}
+
+function switchTo(name) {
+  // Clear live state first: the new profile may use different devices.
+  state.tracks = {};
+  state.previewUrl = {};
+  state.previewSeq = {};
+  return changeProfile("switch_profile", { name });
+}
+
+// ------------------------------------------------------------------ dialog --
+
+/**
+ * Show the small dialog. Resolves to the typed text (trimmed), `true` for a
+ * confirmation without a text field, or `null` if cancelled.
+ */
+function ask({ title, text = "", value = "", placeholder = "", ok = "OK", danger = false, input = true }) {
+  return new Promise((resolve) => {
+    const dialog = $("dialog");
+    const field = $("dialog-input");
+    $("dialog-title").textContent = title;
+    $("dialog-text").textContent = text;
+    $("dialog-text").hidden = !text;
+    field.hidden = !input;
+    field.value = value;
+    field.placeholder = placeholder;
+    $("dialog-ok").textContent = ok;
+    $("dialog-ok").classList.toggle("danger", danger);
+    dialog.hidden = false;
+    (input ? field : $("dialog-ok")).focus();
+    if (input) field.select();
+
+    const finish = (result) => {
+      dialog.hidden = true;
+      $("dialog-form").removeEventListener("submit", onSubmit);
+      $("dialog-cancel").removeEventListener("click", onCancel);
+      dialog.removeEventListener("keydown", onKey);
+      resolve(result);
+    };
+    const onSubmit = (e) => {
+      e.preventDefault();
+      if (!input) return finish(true);
+      const name = field.value.trim();
+      if (name) finish(name);
+      else field.focus();
+    };
+    const onCancel = () => finish(null);
+    const onKey = (e) => {
+      if (e.key === "Escape") finish(null);
+    };
+    $("dialog-form").addEventListener("submit", onSubmit);
+    $("dialog-cancel").addEventListener("click", onCancel);
+    dialog.addEventListener("keydown", onKey);
+  });
+}
+
+// ---------------------------------------------------------------- devices --
+
+async function refreshDevices() {
+  if (state.recording) return;
+  const button = $("refresh");
+  button.classList.add("spinning");
+  try {
+    state.devices = await invoke("list_devices");
+    // Which inputs are connected may have changed: ask for the profile again.
+    await queue(async () => applyProfile(await invoke("profiles_state")));
+  } catch (e) {
+    showError(e);
+  } finally {
+    button.classList.remove("spinning");
+  }
+}
+
 // "30 fps · 8.1 Mb/s · 2 drops" — what a switched-on device is doing.
 function describeHealth(device, track) {
-  if (!track) return state.selecting ? "Opening…" : "Couldn't open";
+  if (!track) return state.pending ? "Opening…" : "Couldn't open";
   const h = track.health;
   const parts = [];
   if (h.reason) parts.push(capitalize(h.reason));
@@ -117,86 +368,88 @@ function describeHealth(device, track) {
 }
 
 function healthLevel(track) {
-  if (!track) return state.selecting ? "unknown" : "dropping";
+  if (!track) return state.pending ? "unknown" : "dropping";
   return track.health.level;
 }
 
-function showError(message) {
-  // Rust error messages start lowercase; capitalize for display.
-  const text = String(message);
-  $("banner-text").textContent = text.charAt(0).toUpperCase() + text.slice(1);
-  $("banner").hidden = false;
-}
+const PENCIL = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 3.5l2 2M3 13l1-3.5 7-7 2 2-7 7z" /></svg>`;
 
-function hideError() {
-  $("banner").hidden = true;
-}
-
-// ---------------------------------------------------------------- devices --
-
-async function refreshDevices() {
-  if (state.recording) return;
-  const button = $("refresh");
-  button.classList.add("spinning");
-  try {
-    state.devices = await invoke("list_devices");
-    // Forget selections for devices that are gone.
-    const ids = new Set(state.devices.map((d) => d.id));
-    state.selected = new Set([...state.selected].filter((id) => ids.has(id)));
-    render();
-    syncSelection();
-  } catch (e) {
-    showError(e);
-  } finally {
-    button.classList.remove("spinning");
+function nameHtml(device) {
+  const name = nameOf(device);
+  if (state.editing === device.id) {
+    return `<input class="name-edit" data-name-for="${escapeHtml(device.id)}" value="${escapeHtml(name)}"
+              placeholder="${escapeHtml(device.name)}" maxlength="60" spellcheck="false" aria-label="Name for ${escapeHtml(device.name)}">`;
   }
+  const main = name
+    ? `<span class="input-name">${escapeHtml(name)}</span><span class="device-name">${escapeHtml(device.name)}</span>`
+    : `<span class="input-name">${escapeHtml(device.name)}</span>`;
+  return `${main}<button class="rename" data-rename="${escapeHtml(device.id)}" title="Name this input (used in file names)"
+            aria-label="Rename ${escapeHtml(device.name)}">${PENCIL}</button>`;
 }
 
-function selectedDevices() {
-  return state.devices.filter((d) => state.selected.has(d.id));
+function deviceRow(d) {
+  const on = isOn(d);
+  const meter = d.kind === "microphone"
+    ? `<div class="meter"><div class="meter-fill" data-meter="${escapeHtml(d.id)}"></div></div>`
+    : "";
+  const detail = on
+    ? `<span class="health" data-health="${escapeHtml(d.id)}">
+         <span class="dot ${healthLevel(state.tracks[d.id])}"></span>
+         <span class="health-text">${escapeHtml(describeHealth(d, state.tracks[d.id]))}</span>
+       </span>`
+    : escapeHtml(d.detail || "");
+  const url = state.previewUrl[d.id];
+  const preview = on && d.kind === "camera" && state.previews
+    ? `<div class="preview ${url ? "" : "waiting"}"><img data-preview="${escapeHtml(d.id)}" alt="" ${url ? `src="${url}"` : ""}></div>`
+    : "";
+  return `
+    <label class="row ${on ? "on" : "off"}">
+      <input type="checkbox" data-id="${escapeHtml(d.id)}" ${on ? "checked" : ""}>
+      <span class="switch"></span>
+      <span class="live-dot"></span>
+      <span class="row-text">
+        <div class="row-name">${nameHtml(d)}</div>
+        <div class="row-detail">${detail}</div>
+        ${preview}
+      </span>
+      ${meter}
+      <span class="tag">${escapeHtml(d.label)}</span>
+    </label>`;
+}
+
+function missingRow(input) {
+  const title = input.name
+    ? `<span class="input-name">${escapeHtml(input.name)}</span><span class="device-name">${escapeHtml(input.device_name)}</span>`
+    : `<span class="input-name">${escapeHtml(input.device_name)}</span>`;
+  return `
+    <div class="row missing ${input.on ? "on" : "off"}">
+      <span class="switch" aria-hidden="true"></span>
+      <span class="row-text">
+        <div class="row-name">${title}</div>
+        <div class="row-detail">Not connected${input.on ? " · plug it in to record it" : ""}</div>
+      </span>
+      <button class="link small" data-forget="${escapeHtml(input.device_id)}" data-kind="${input.kind}"
+              title="Remove from this profile">Forget</button>
+    </div>`;
 }
 
 function render() {
   const main = $("sources");
-  if (state.devices.length === 0) {
+  // Keep what's being typed into a name field across a redraw.
+  const typing = main.querySelector(".name-edit");
+  const typed = typing ? { id: typing.dataset.nameFor, value: typing.value } : null;
+  if (state.devices.length === 0 && missingInputs().length === 0) {
     main.innerHTML = `<p class="empty">No cameras, microphones or screens found.</p>`;
     updateDock();
     return;
   }
   main.innerHTML = KINDS.map(({ kind, title }) => {
     const devices = state.devices.filter((d) => d.kind === kind);
-    if (devices.length === 0) return "";
-    const anyOn = devices.some((d) => state.selected.has(d.id));
-    const rows = devices.map((d) => {
-      const on = state.selected.has(d.id);
-      const meter = kind === "microphone"
-        ? `<div class="meter"><div class="meter-fill" data-meter="${escapeHtml(d.id)}"></div></div>`
-        : "";
-      const detail = on
-        ? `<span class="health" data-health="${escapeHtml(d.id)}">
-             <span class="dot ${healthLevel(state.tracks[d.id])}"></span>
-             <span class="health-text">${escapeHtml(describeHealth(d, state.tracks[d.id]))}</span>
-           </span>`
-        : escapeHtml(d.detail || "");
-      const url = state.previewUrl[d.id];
-      const preview = on && kind === "camera" && state.previews
-        ? `<div class="preview ${url ? "" : "waiting"}"><img data-preview="${escapeHtml(d.id)}" alt="" ${url ? `src="${url}"` : ""}></div>`
-        : "";
-      return `
-        <label class="row ${on ? "on" : "off"}">
-          <input type="checkbox" data-id="${escapeHtml(d.id)}" ${on ? "checked" : ""}>
-          <span class="switch"></span>
-          <span class="live-dot"></span>
-          <span class="row-text">
-            <div class="row-name">${escapeHtml(d.name)}</div>
-            <div class="row-detail">${detail}</div>
-            ${preview}
-          </span>
-          ${meter}
-          <span class="tag">${escapeHtml(d.label)}</span>
-        </label>`;
-    }).join("");
-    const extra = kind === "camera" && devices.some((d) => state.selected.has(d.id))
+    const missing = missingInputs(kind);
+    if (devices.length === 0 && missing.length === 0) return "";
+    const anyOn = devices.some(isOn);
+    const rows = devices.map(deviceRow).join("") + missing.map(missingRow).join("");
+    const extra = kind === "camera" && anyOn
       ? `<button class="link small" data-action="previews">${state.previews ? "Hide previews" : "Show previews"}</button>`
       : "";
     return `
@@ -205,6 +458,16 @@ function render() {
         <div class="card">${rows}</div>
       </section>`;
   }).join("");
+  const editor = main.querySelector(".name-edit");
+  if (editor) {
+    if (typed && typed.id === editor.dataset.nameFor) {
+      editor.value = typed.value;
+      editor.focus();
+    } else {
+      editor.focus();
+      editor.select();
+    }
+  }
   updateDock();
 }
 
@@ -212,34 +475,58 @@ function onToggle(event) {
   const input = event.target.closest("input[data-id]");
   if (!input || state.recording) return;
   const id = input.dataset.id;
-  if (input.checked) state.selected.add(id);
-  else {
-    state.selected.delete(id);
-    delete state.tracks[id];
-    delete state.previewUrl[id];
-    delete state.previewSeq[id];
-  }
-  save("selected", [...state.selected]);
+  const on = input.checked;
+  if (!on) forgetLive(id);
+  // Show the change straight away; Rust's answer follows.
+  const device = state.devices.find((d) => d.id === id);
+  const existing = inputFor(device);
+  if (existing) existing.on = on;
+  else state.profile.inputs.push({ kind: device.kind, device_id: id, device_name: device.name, name: null, on, connected: id });
   render();
-  syncSelection();
+  changeProfile("set_input", { id, on });
 }
 
-// Open the switched-on devices (for preview + health) and close the others.
-function syncSelection() {
-  const ids = [...state.selected].filter((id) => state.devices.some((d) => d.id === id));
-  state.selecting += 1;
-  state.selectChain = state.selectChain.then(async () => {
-    try {
-      const problems = await invoke("select_devices", { ids });
-      if (problems.length) showError(problems.join("\n"));
-    } catch (e) {
-      showError(e);
-    } finally {
-      state.selecting -= 1;
-    }
-  });
-  ensurePolling();
-  return state.selectChain;
+function onSourcesClick(event) {
+  const target = event.target;
+  if (target.closest("[data-action=previews]")) return togglePreviews();
+  const rename = target.closest("[data-rename]");
+  if (rename) {
+    // The row is a <label>: don't let this click toggle the switch.
+    event.preventDefault();
+    if (state.recording) return;
+    state.editing = rename.dataset.rename;
+    render();
+    return;
+  }
+  const forget = target.closest("[data-forget]");
+  if (forget) {
+    changeProfile("forget_input", { kind: forget.dataset.kind, deviceId: forget.dataset.forget });
+    return;
+  }
+  if (target.closest(".name-edit")) event.preventDefault();
+}
+
+function finishRename(editor, keep) {
+  if (state.editing === null) return;
+  const id = editor.dataset.nameFor;
+  state.editing = null;
+  const name = editor.value.trim();
+  const device = state.devices.find((d) => d.id === id);
+  if (keep && device && name !== nameOf(device)) {
+    const existing = inputFor(device);
+    if (existing) existing.name = name || null;
+    render();
+    changeProfile("set_input", { id, name });
+  } else {
+    render();
+  }
+}
+
+function onSourcesKey(event) {
+  const editor = event.target.closest(".name-edit");
+  if (!editor) return;
+  if (event.key === "Enter") finishRename(editor, true);
+  if (event.key === "Escape") finishRename(editor, false);
 }
 
 async function togglePreviews() {
@@ -259,30 +546,16 @@ async function togglePreviews() {
 
 // ----------------------------------------------------------------- folder --
 
-function currentFolder() {
-  return state.folder;
-}
-
-function renderFolder() {
-  const path = currentFolder();
-  $("folder-path").textContent = path ? tildePath(path) : "…";
-  $("folder").title = path || "";
-}
-
 async function chooseFolder() {
-  if (state.recording) return;
+  if (state.recording || !state.profile) return;
   try {
     const picked = await tauri.dialog.open({
       directory: true,
       multiple: false,
-      defaultPath: currentFolder() || undefined,
-      title: "Save recordings in…",
+      defaultPath: state.profile.folder || undefined,
+      title: `Save “${state.profile.name}” recordings in…`,
     });
-    if (typeof picked === "string" && picked) {
-      state.folder = picked;
-      save("folder", picked);
-      renderFolder();
-    }
+    if (typeof picked === "string" && picked) await changeProfile("set_folder", { folder: picked });
   } catch (e) {
     showError(e);
   }
@@ -292,6 +565,7 @@ async function chooseFolder() {
 
 function updateDock() {
   const n = selectedDevices().length;
+  const missingOn = missingInputs().filter((i) => i.on).length;
   const record = $("record");
   document.body.classList.toggle("recording", state.recording);
   document.body.classList.toggle("busy", state.busy);
@@ -299,6 +573,7 @@ function updateDock() {
   record.setAttribute("aria-label", state.recording ? "Stop recording" : "Start recording");
   $("refresh").disabled = state.recording;
   $("folder").disabled = state.recording;
+  $("profile-button").disabled = state.recording || state.busy;
 
   if (state.recording) {
     $("dock-sub").textContent = `Recording ${plural(n, "source")}`;
@@ -310,7 +585,9 @@ function updateDock() {
     $("dock-sub").textContent = "Each one is saved to its own file";
   } else {
     $("dock-main").textContent = "Record";
-    $("dock-sub").textContent = `${plural(n, "source")} → ${n === 1 ? "1 file" : n + " files"}`;
+    $("dock-sub").textContent = missingOn
+      ? `${plural(missingOn, "input")} not connected`
+      : `${plural(n, "source")} → ${n === 1 ? "1 file" : n + " files"}`;
   }
 }
 
@@ -322,16 +599,15 @@ async function toggleRecording() {
 }
 
 async function start() {
-  const ids = selectedDevices().map((d) => d.id);
-  if (ids.length === 0) return;
+  if (selectedDevices().length === 0) return;
   state.busy = true;
   $("saved").hidden = true;
   $("dock-main").textContent = "Starting…";
   $("dock-sub").textContent = "Opening devices";
   updateDock();
   try {
-    await state.selectChain; // devices are usually open already
-    await invoke("start_recording", { ids, folder: currentFolder() || "" });
+    await state.chain; // let earlier profile changes land first
+    await invoke("start_recording");
     state.recording = true;
     $("dock-main").textContent = clock(0);
     ensurePolling();
@@ -345,12 +621,13 @@ async function start() {
 
 async function stop() {
   state.busy = true;
-  state.recording = false;
   updateDock();
   try {
     const report = await invoke("stop_recording");
+    state.recording = false;
     showSaved(report);
   } catch (e) {
+    state.recording = false;
     showError(e);
   } finally {
     state.busy = false;
@@ -361,7 +638,7 @@ async function stop() {
 
 // Poll while anything is switched on (health, meters, previews, timer).
 function ensurePolling() {
-  const wanted = state.recording || state.selected.size > 0;
+  const wanted = state.recording || selectedDevices().length > 0;
   if (wanted && !state.poll) state.poll = setInterval(pollStatus, POLL_MS);
   if (!wanted && state.poll) {
     clearInterval(state.poll);
@@ -378,9 +655,7 @@ async function pollStatus() {
     if (status.recording && state.recording) $("dock-main").textContent = clock(status.elapsed_ms);
     state.tracks = {};
     for (const track of status.tracks) state.tracks[track.id] = track;
-    for (const device of state.devices) {
-      if (state.selected.has(device.id)) updateRow(device, state.tracks[device.id]);
-    }
+    for (const device of selectedDevices()) updateRow(device, state.tracks[device.id]);
   } catch {
     /* a missed status update is harmless */
   } finally {
@@ -414,7 +689,8 @@ async function loadPreview(id, seq) {
   state.previewLoading.add(id);
   try {
     const url = await invoke("preview", { id });
-    if (!url || !state.selected.has(id) || !state.previews) return;
+    const device = state.devices.find((d) => d.id === id);
+    if (!url || !device || !isOn(device) || !state.previews) return;
     state.previewSeq[id] = seq;
     state.previewUrl[id] = url;
     const img = document.querySelector(`[data-preview="${CSS.escape(id)}"]`);
@@ -465,21 +741,37 @@ async function revealLast() {
 // ------------------------------------------------------------------ setup --
 
 async function init() {
-  $("sources").addEventListener("change", onToggle);
-  $("sources").addEventListener("click", (e) => {
-    if (e.target.closest("[data-action=previews]")) togglePreviews();
+  const sources = $("sources");
+  sources.addEventListener("change", onToggle);
+  sources.addEventListener("click", onSourcesClick);
+  sources.addEventListener("keydown", onSourcesKey);
+  // Leaving the name field saves it.
+  sources.addEventListener("focusout", (e) => {
+    const editor = e.target.closest(".name-edit");
+    if (editor) finishRename(editor, true);
   });
   $("record").addEventListener("click", toggleRecording);
   $("refresh").addEventListener("click", refreshDevices);
   $("folder").addEventListener("click", chooseFolder);
+  $("profile-button").addEventListener("click", (e) => {
+    e.stopPropagation();
+    if ($("profile-menu").hidden) openMenu();
+    else closeMenu();
+  });
+  $("profile-menu").addEventListener("click", onMenu);
+  document.addEventListener("click", (e) => {
+    if (!$("profile-menu").hidden && !e.target.closest("#profile-menu")) closeMenu();
+  });
   $("banner-close").addEventListener("click", hideError);
   $("saved-close").addEventListener("click", () => { $("saved").hidden = true; });
   $("reveal").addEventListener("click", revealLast);
   if (!/Mac/.test(navigator.platform)) $("reveal").textContent = "Show folder";
 
-  // Space bar starts/stops recording (unless a button has focus).
+  // Space bar starts/stops recording (unless typing or a button has focus).
   document.addEventListener("keydown", (e) => {
-    if (e.code === "Space" && !(e.target instanceof HTMLButtonElement) && !(e.target instanceof HTMLInputElement)) {
+    if (e.key === "Escape") closeMenu();
+    const typing = e.target instanceof HTMLButtonElement || e.target instanceof HTMLInputElement;
+    if (e.code === "Space" && !typing && $("dialog").hidden) {
       e.preventDefault();
       toggleRecording();
     }
@@ -487,16 +779,16 @@ async function init() {
   // Devices may have been plugged in while the window was in the background.
   window.addEventListener("focus", refreshDevices);
 
-  if (!state.folder) {
-    try {
-      state.folder = await invoke("default_folder");
-    } catch {
-      state.folder = null;
-    }
-  }
-  renderFolder();
   if (!state.previews) invoke("set_previews", { on: false }).catch(() => {});
-  await refreshDevices();
+  try {
+    state.devices = await invoke("list_devices");
+    state.profile = await invoke("profiles_state");
+    await migrateOldSettings();
+    applyProfile(state.profile);
+  } catch (e) {
+    showError(e);
+    render();
+  }
 }
 
 init();

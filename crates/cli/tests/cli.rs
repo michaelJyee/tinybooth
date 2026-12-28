@@ -8,7 +8,39 @@ use tinybooth_core::SessionManifest;
 fn tinybooth() -> Command {
     let mut cmd = Command::cargo_bin("tinybooth").unwrap();
     cmd.env("TINYBOOTH_FAKE", "1").env("NO_COLOR", "1");
+    // Never read or write the real profiles of whoever runs the tests.
+    cmd.env(
+        "TINYBOOTH_CONFIG_DIR",
+        std::env::temp_dir().join("tinybooth-cli-tests-no-profiles"),
+    );
     cmd
+}
+
+#[test]
+fn profiles_uses_its_own_config_folder() {
+    let config = tempfile::tempdir().unwrap();
+    std::fs::create_dir(config.path().join("profiles")).unwrap();
+    std::fs::write(
+        config.path().join("profiles/talk.json"),
+        r#"{ "name": "Talk", "inputs": [
+              { "kind": "microphone", "device_id": "fake-mic-1", "device_name": "USB Microphone A", "name": "Speaker", "on": true } ] }"#,
+    )
+    .unwrap();
+    tinybooth()
+        .env("TINYBOOTH_CONFIG_DIR", config.path())
+        .arg("profiles")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Talk").and(predicate::str::contains("Speaker")));
+
+    let out = tempfile::tempdir().unwrap();
+    tinybooth()
+        .env("TINYBOOTH_CONFIG_DIR", config.path())
+        .args(["record", "--profile", "talk", "-d", "0.2", "-o"])
+        .arg(out.path())
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("mic1-speaker.wav"));
 }
 
 #[test]

@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use tinybooth_core::studio::default_output_root;
-use tinybooth_core::{DeviceKind, Selector, Studio};
+use tinybooth_core::{DeviceInfo, DeviceKind, Profile, ProfileStore, Selector, Studio};
 
 use crate::ui::Style;
 
@@ -46,13 +46,22 @@ SOURCES:
 EXAMPLES:
   tinybooth record cam:0 cam:1 cam:2 mic:0 mic:1 mic:2
   tinybooth record screen mic:0 --duration 10m
-  tinybooth record cam mic -o ~/Desktop/podcast")]
+  tinybooth record cam mic -o ~/Desktop/podcast
+  tinybooth record --profile Podcast          (the profile's inputs, names and folder)
+  tinybooth record --profile Podcast mic:0    (just mic:0, named as in the profile)")]
     Record {
         /// What to record (see SOURCES below). Run `tinybooth devices` to list them.
-        #[arg(value_name = "SOURCE", required = true)]
+        /// Optional with --profile (then the profile's switched-on inputs are used).
+        #[arg(value_name = "SOURCE", required_unless_present = "profile")]
         sources: Vec<String>,
 
-        /// Folder to save into (a new timestamped folder is created inside)
+        /// Use a saved profile: its inputs, input names and output folder.
+        /// Run `tinybooth profiles` to list them.
+        #[arg(short, long, value_name = "NAME")]
+        profile: Option<String>,
+
+        /// Folder to save into (a new timestamped folder is created inside).
+        /// Overrides the profile's folder.
         #[arg(short, long, value_name = "DIR")]
         output: Option<PathBuf>,
 
@@ -60,6 +69,9 @@ EXAMPLES:
         #[arg(short, long, value_name = "TIME", value_parser = duration::parse)]
         duration: Option<Duration>,
     },
+
+    /// List saved profiles (create and edit them in the Tinybooth app)
+    Profiles,
 
     /// Check permissions and devices, and say what to fix
     Doctor,
@@ -87,14 +99,25 @@ impl<'a> Output<'a> {
 }
 
 /// Run a parsed command. `stop` is set by Ctrl+C.
-pub fn run(cli: Cli, studio: &Studio, out: &mut Output, stop: &AtomicBool) -> Result<()> {
+pub fn run(
+    cli: Cli,
+    studio: &Studio,
+    profiles: &ProfileStore,
+    out: &mut Output,
+    stop: &AtomicBool,
+) -> Result<()> {
     match cli.command {
         Command::Devices { json } => devices(studio, out, json),
         Command::Record {
             sources,
+            profile,
             output,
             duration,
-        } => record(studio, out, stop, &sources, output, duration),
+        } => {
+            let profile = profile.map(|name| profiles.get(&name)).transpose()?;
+            record(studio, out, stop, &sources, profile.as_ref(), output, duration)
+        }
+        Command::Profiles => list_profiles(studio, profiles, out),
         Command::Doctor => doctor(studio, out),
     }
 }
@@ -118,22 +141,64 @@ fn devices(studio: &Studio, out: &mut Output, json: bool) -> Result<()> {
     Ok(())
 }
 
+fn list_profiles(studio: &Studio, store: &ProfileStore, out: &mut Output) -> Result<()> {
+    let profiles = store.list()?;
+    // Unplugged devices just show as "not connected"; no devices at all is fine too.
+    let devices = studio.devices().unwrap_or_default();
+    let rows: Vec<_> = profiles.iter().map(|p| (p, p.resolve(&devices))).collect();
+    let active = store.active_name();
+    write!(
+        out.out,
+        "{}",
+        ui::profiles(&rows, active.as_deref(), store.dir(), out.style)
+    )?;
+    Ok(())
+}
+
+/// The devices to record: from the sources given, the profile, or both.
+fn choose_devices(studio: &Studio, sources: &[String], profile: Option<&Profile>) -> Result<Vec<DeviceInfo>> {
+    let all = studio.devices()?;
+    if sources.is_empty() {
+        let profile = profile.context("say what to record, or use --profile")?;
+        return Ok(profile.recording_devices(&all)?);
+    }
+    let selectors = sources
+        .iter()
+        .map(|s| s.parse::<Selector>())
+        .collect::<Result<Vec<_>, _>>()?;
+    let chosen = studio.resolve(&selectors)?;
+    let Some(profile) = profile else {
+        return Ok(chosen);
+    };
+    // Give the chosen devices the names they have in the profile.
+    let named = profile.name_devices(&all);
+    Ok(chosen
+        .into_iter()
+        .map(|d| {
+            named
+                .iter()
+                .find(|n| n.id == d.id && n.kind == d.kind)
+                .cloned()
+                .unwrap_or(d)
+        })
+        .collect())
+}
+
 fn record(
     studio: &Studio,
     out: &mut Output,
     stop: &AtomicBool,
     sources: &[String],
+    profile: Option<&Profile>,
     output: Option<PathBuf>,
     duration: Option<Duration>,
 ) -> Result<()> {
-    let selectors = sources
-        .iter()
-        .map(|s| s.parse::<Selector>())
-        .collect::<Result<Vec<_>, _>>()?;
-    let devices = studio.resolve(&selectors)?;
-    let root = output.unwrap_or_else(default_output_root);
+    let devices = choose_devices(studio, sources, profile)?;
+    let root = output
+        .or_else(|| profile.map(Profile::output_root))
+        .unwrap_or_else(default_output_root);
 
-    let dir = studio.start(&devices, &root)?;
+    let dir = studio.start_with_profile(&devices, &root, profile.map(|p| p.name.clone()))?;
     let until = duration.map(humanize);
     write!(
         out.out,
@@ -247,7 +312,7 @@ mod tests {
         Studio::new(Box::new(FakeBackend::demo()))
     }
 
-    fn run_args(args: &[&str]) -> (Result<()>, String) {
+    fn run_with(store: &ProfileStore, args: &[&str]) -> (Result<()>, String) {
         let cli = Cli::try_parse_from(std::iter::once("tinybooth").chain(args.iter().copied())).unwrap();
         let mut buf = Vec::new();
         let result = {
@@ -256,9 +321,104 @@ mod tests {
                 style: Style::PLAIN,
                 live: false,
             };
-            run(cli, &studio(), &mut out, &AtomicBool::new(false))
+            run(cli, &studio(), store, &mut out, &AtomicBool::new(false))
         };
         (result, String::from_utf8(buf).unwrap())
+    }
+
+    fn run_args(args: &[&str]) -> (Result<()>, String) {
+        let config = tempfile::tempdir().unwrap();
+        run_with(&ProfileStore::new(config.path()), args)
+    }
+
+    /// A profile store holding "Podcast": cam0 = Host, cam1 = Guest, mic0 = Host.
+    fn podcast_store(dir: &std::path::Path, folder: &std::path::Path) -> ProfileStore {
+        let store = ProfileStore::new(dir);
+        let devices = studio().devices().unwrap();
+        let mut p = Profile::new("Podcast");
+        p.folder = Some(folder.display().to_string());
+        for (i, name) in [(0, "Host"), (1, "Guest"), (3, "Host")] {
+            p.set_on(&devices[i], &devices, true);
+            p.set_name(&devices[i], &devices, Some(name));
+        }
+        store.save(&p).unwrap();
+        store.set_active("Podcast").unwrap();
+        store.create("Screen tutorial", None).unwrap();
+        store
+    }
+
+    #[test]
+    fn records_a_profile_with_its_names_and_folder() {
+        let config = tempfile::tempdir().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let store = podcast_store(config.path(), folder.path());
+        let (result, text) = run_with(&store, &["record", "--profile", "podcast", "-d", "0.2"]);
+        result.unwrap();
+        assert!(text.contains("cam0    Host (Built-in Camera)"), "{text}");
+        assert!(text.contains("✓ cam0-host.mov"), "{text}");
+        assert!(text.contains("✓ cam1-guest.mov"), "{text}");
+        assert!(text.contains("✓ mic0-host.wav"), "{text}");
+        let session = std::fs::read_dir(folder.path())
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let manifest = tinybooth_core::SessionManifest::read(&session).unwrap();
+        assert_eq!(manifest.profile.as_deref(), Some("Podcast"));
+        assert_eq!(manifest.tracks.len(), 3);
+    }
+
+    #[test]
+    fn sources_plus_profile_records_only_those_but_named() {
+        let config = tempfile::tempdir().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let store = podcast_store(config.path(), folder.path());
+        let out_dir = other.path().to_str().unwrap();
+        let (result, text) = run_with(
+            &store,
+            &[
+                "record", "-p", "Podcast", "cam:1", "mic:2", "-o", out_dir, "-d", "0.1",
+            ],
+        );
+        result.unwrap();
+        assert!(text.contains("✓ cam1-guest.mov"), "{text}");
+        assert!(
+            text.contains("✓ mic2-usb-microphone-b.wav"),
+            "unnamed input: {text}"
+        );
+        assert_eq!(
+            std::fs::read_dir(other.path()).unwrap().count(),
+            1,
+            "-o wins over the profile folder"
+        );
+        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn unknown_profile_is_a_helpful_error() {
+        let (result, _) = run_args(&["record", "--profile", "nope"]);
+        let err = result.unwrap_err().to_string();
+        assert!(err.contains("no profile called \u{201c}nope\u{201d}"), "{err}");
+        assert!(err.contains("tinybooth profiles"), "{err}");
+    }
+
+    #[test]
+    fn lists_profiles() {
+        let config = tempfile::tempdir().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let store = podcast_store(config.path(), folder.path());
+        let (result, text) = run_with(&store, &["profiles"]);
+        result.unwrap();
+        assert!(text.contains("* Podcast"), "active one is marked: {text}");
+        assert!(text.contains("cam1    Guest     USB Camera A"), "{text}");
+        assert!(text.contains("  Screen tutorial"), "{text}");
+        assert!(text.contains("nothing switched on"), "{text}");
+
+        let (result, text) = run_args(&["profiles"]);
+        result.unwrap();
+        assert!(text.contains("No profiles yet"), "{text}");
     }
 
     #[test]
@@ -326,7 +486,9 @@ mod tests {
             live: false,
         };
         // Already "Ctrl+C'd": records, then stops right away.
-        run(cli, &studio(), &mut out, &AtomicBool::new(true)).unwrap();
+        let config = tempfile::tempdir().unwrap();
+        let store = ProfileStore::new(config.path());
+        run(cli, &studio(), &store, &mut out, &AtomicBool::new(true)).unwrap();
         assert!(String::from_utf8(buf).unwrap().contains("■ Stopped"));
     }
 

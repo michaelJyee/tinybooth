@@ -52,6 +52,10 @@ pub enum Error {
     #[error("{0}")]
     Backend(String),
 
+    /// Something about a profile (missing, name taken, unreadable, ...).
+    #[error("{0}")]
+    Profile(String),
+
     #[error("{action} {path}: {source}")]
     Io {
         action: &'static str,

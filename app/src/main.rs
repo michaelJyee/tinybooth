@@ -7,14 +7,32 @@
 mod commands;
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use tauri::{Manager, RunEvent, State, WindowEvent};
-use tinybooth_core::{Status, Studio};
+use tinybooth_core::profile::config_dir;
+use tinybooth_core::{DeviceKind, ProfileStore, Status, Studio};
 
-use crate::commands::{CmdResult, DeviceView, ReportView};
+use crate::commands::{CmdResult, DeviceView, ProfilesView, ReportView};
 
 type SharedStudio = Arc<Studio>;
+/// The lock makes profile edits happen one at a time.
+type SharedProfiles = Arc<Mutex<ProfileStore>>;
+
+/// Run a profile command off the UI thread, holding the profile lock.
+async fn with_profiles<T: Send + 'static>(
+    studio: &State<'_, SharedStudio>,
+    profiles: &State<'_, SharedProfiles>,
+    work: impl FnOnce(&Studio, &ProfileStore) -> CmdResult<T> + Send + 'static,
+) -> CmdResult<T> {
+    let studio = studio.inner().clone();
+    let profiles = profiles.inner().clone();
+    blocking(move || {
+        let store = profiles.lock().unwrap_or_else(|p| p.into_inner());
+        work(&studio, &store)
+    })
+    .await
+}
 
 /// Run slow work (opening cameras, finishing files) off the UI thread, so the
 /// window stays responsive and macOS can deliver its callbacks.
@@ -38,11 +56,101 @@ fn default_folder() -> String {
 #[tauri::command]
 async fn start_recording(
     studio: State<'_, SharedStudio>,
-    ids: Vec<String>,
-    folder: String,
+    profiles: State<'_, SharedProfiles>,
 ) -> CmdResult<String> {
-    let studio = studio.inner().clone();
-    blocking(move || commands::start_recording(&studio, &ids, &folder)).await
+    with_profiles(&studio, &profiles, commands::start_recording).await
+}
+
+#[tauri::command]
+async fn profiles_state(
+    studio: State<'_, SharedStudio>,
+    profiles: State<'_, SharedProfiles>,
+) -> CmdResult<ProfilesView> {
+    with_profiles(&studio, &profiles, commands::profiles_state).await
+}
+
+#[tauri::command]
+async fn switch_profile(
+    studio: State<'_, SharedStudio>,
+    profiles: State<'_, SharedProfiles>,
+    name: String,
+) -> CmdResult<ProfilesView> {
+    with_profiles(&studio, &profiles, move |s, p| {
+        commands::switch_profile(s, p, &name)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn create_profile(
+    studio: State<'_, SharedStudio>,
+    profiles: State<'_, SharedProfiles>,
+    name: String,
+    duplicate: bool,
+) -> CmdResult<ProfilesView> {
+    with_profiles(&studio, &profiles, move |s, p| {
+        commands::create_profile(s, p, &name, duplicate)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn rename_profile(
+    studio: State<'_, SharedStudio>,
+    profiles: State<'_, SharedProfiles>,
+    name: String,
+) -> CmdResult<ProfilesView> {
+    with_profiles(&studio, &profiles, move |s, p| {
+        commands::rename_profile(s, p, &name)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn delete_profile(
+    studio: State<'_, SharedStudio>,
+    profiles: State<'_, SharedProfiles>,
+) -> CmdResult<ProfilesView> {
+    with_profiles(&studio, &profiles, commands::delete_profile).await
+}
+
+#[tauri::command]
+async fn set_input(
+    studio: State<'_, SharedStudio>,
+    profiles: State<'_, SharedProfiles>,
+    id: String,
+    on: Option<bool>,
+    name: Option<String>,
+) -> CmdResult<ProfilesView> {
+    with_profiles(&studio, &profiles, move |s, p| {
+        commands::set_input(s, p, &id, on, name)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn forget_input(
+    studio: State<'_, SharedStudio>,
+    profiles: State<'_, SharedProfiles>,
+    kind: DeviceKind,
+    device_id: String,
+) -> CmdResult<ProfilesView> {
+    with_profiles(&studio, &profiles, move |s, p| {
+        commands::forget_input(s, p, kind, &device_id)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn set_folder(
+    studio: State<'_, SharedStudio>,
+    profiles: State<'_, SharedProfiles>,
+    folder: String,
+) -> CmdResult<ProfilesView> {
+    with_profiles(&studio, &profiles, move |s, p| {
+        commands::set_folder(s, p, &folder)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -95,10 +203,19 @@ fn stop_then_exit(app: &tauri::AppHandle) {
 fn main() {
     // The app shows small camera previews; the CLI doesn't.
     let studio: SharedStudio = Arc::new(Studio::new(tinybooth_platform::backend()).with_previews(true));
+    // Pretend devices get their own profiles, so trying fake mode never
+    // clutters your real ones.
+    let profile_dir = if tinybooth_platform::fake_requested() {
+        "profiles-fake"
+    } else {
+        "profiles"
+    };
+    let profiles: SharedProfiles = Arc::new(Mutex::new(ProfileStore::new(config_dir().join(profile_dir))));
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(studio)
+        .manage(profiles)
         .invoke_handler(tauri::generate_handler![
             list_devices,
             default_folder,
@@ -106,6 +223,14 @@ fn main() {
             stop_recording,
             status,
             select_devices,
+            profiles_state,
+            switch_profile,
+            create_profile,
+            rename_profile,
+            delete_profile,
+            set_input,
+            forget_input,
+            set_folder,
             preview,
             set_previews,
             reveal

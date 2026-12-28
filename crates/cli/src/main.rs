@@ -42,7 +42,13 @@ fn main() -> ExitCode {
             let studio = Studio::new(tinybooth_platform::backend());
             let mut stdout = std::io::stdout();
             let mut out = Output::terminal(&mut stdout);
-            run(cli, &studio, &mut out, &stop)
+            run(
+                cli,
+                &studio,
+                &tinybooth_core::ProfileStore::open_default(),
+                &mut out,
+                &stop,
+            )
         })
     };
 

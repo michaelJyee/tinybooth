@@ -236,6 +236,16 @@ impl Studio {
     /// switched on are reused; others are opened; any other switched-on
     /// devices are switched off. Returns the session folder.
     pub fn start(&self, devices: &[DeviceInfo], root: &Path) -> Result<PathBuf> {
+        self.start_with_profile(devices, root, None)
+    }
+
+    /// [`Studio::start`], noting the profile's name in `session.json`.
+    pub fn start_with_profile(
+        &self,
+        devices: &[DeviceInfo],
+        root: &Path,
+        profile: Option<String>,
+    ) -> Result<PathBuf> {
         if devices.is_empty() {
             return Err(Error::NothingSelected);
         }
@@ -249,7 +259,8 @@ impl Studio {
         }
         let sources = std::mem::take(&mut state.armed);
         match session::begin(sources, root, self.clock.clone()) {
-            Ok(session) => {
+            Ok(mut session) => {
+                session.set_profile(profile);
                 let dir = session.dir().to_path_buf();
                 state.session = Some(session);
                 Ok(dir)

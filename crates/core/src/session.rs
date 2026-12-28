@@ -60,6 +60,7 @@ pub struct ActiveSession {
     clock: SharedClock,
     tracks: Vec<Track>,
     finished: bool,
+    profile: Option<String>,
 }
 
 /// What you get back after stopping.
@@ -192,6 +193,7 @@ pub fn begin(
         clock,
         tracks,
         finished: false,
+        profile: None,
     })
 }
 
@@ -227,6 +229,11 @@ impl ActiveSession {
     /// Time since the session started.
     pub fn elapsed(&self) -> Duration {
         self.clock.now().saturating_sub(self.started_at)
+    }
+
+    /// Record which profile this session uses (written to `session.json`).
+    pub fn set_profile(&mut self, profile: Option<String>) {
+        self.profile = profile;
     }
 
     /// The tracks being recorded.
@@ -279,6 +286,7 @@ impl ActiveSession {
                 let (drops_before, lost_before) = track.losses_at_start;
                 TrackEntry {
                     label: track.device.label(),
+                    name: track.device.nickname.clone(),
                     kind: track.device.kind,
                     device_name: track.device.name.clone(),
                     device_id: track.device.id.clone(),
@@ -296,6 +304,7 @@ impl ActiveSession {
         let manifest = SessionManifest {
             format_version: FORMAT_VERSION,
             app_version: crate::VERSION.to_string(),
+            profile: self.profile.clone(),
             started_at: self.started_wall.fixed_offset(),
             duration_ms: millis(ended_at.saturating_sub(start)),
             tracks,
@@ -506,6 +515,38 @@ mod tests {
         assert_eq!(problems.len(), 1);
         assert!(problems[0].starts_with("mic0:"), "{problems:?}");
         assert_eq!(report.manifest.ok_tracks().count(), devices.len() - 1);
+    }
+
+    #[test]
+    fn input_names_and_profile_go_into_files_and_manifest() {
+        let backend = FakeBackend::demo();
+        let devices = all_devices(&backend);
+        let named = vec![
+            devices[0].clone().with_nickname(Some("Host")),
+            devices[3].clone().with_nickname(Some("Host")),
+            devices[4].clone(),
+        ];
+        let root = tempfile::tempdir().unwrap();
+        let mut session = start(&backend, &named, root.path(), MonotonicClock::shared()).unwrap();
+        session.set_profile(Some("Podcast".into()));
+        let report = session.stop().unwrap();
+        assert_eq!(
+            entries(&report.dir),
+            [
+                "cam0-host.mov",
+                "mic0-host.wav",
+                "mic1-usb-microphone-a.wav",
+                "session.json"
+            ]
+        );
+        let m = SessionManifest::read(&report.dir).unwrap();
+        assert_eq!(m.profile.as_deref(), Some("Podcast"));
+        assert_eq!(m.tracks[0].name.as_deref(), Some("Host"));
+        assert_eq!(
+            m.tracks[0].device_name, "Built-in Camera",
+            "real device name kept too"
+        );
+        assert_eq!(m.tracks[2].name, None);
     }
 
     #[test]

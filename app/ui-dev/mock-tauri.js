@@ -2,7 +2,10 @@
 // without building the Rust app. Used by tools/preview-ui.sh.
 //
 // URL hash options (combine with &):
-//   #select=fake-cam-0,fake-mic-1   pre-select devices
+//   #select=fake-cam-0,fake-mic-1   pre-select devices (in the "Default" profile)
+//   #podcast                        start in a "Podcast" profile with named inputs
+//                                   and one unplugged camera
+//   #menu                           open the profile menu after loading
 //   #record                         start recording right after loading
 //   #saved                          record ~1.5 s, then stop (shows the result card)
 //   #error                          make start fail with a permission error
@@ -24,9 +27,46 @@
     label: ({ camera: "cam", microphone: "mic", screen: "screen" })[kind] + index,
   }));
 
+  // Profiles, kept in memory (Rust keeps them in JSON files).
+  const profiles = {
+    Default: { name: "Default", folder: "/Users/you/Movies/Tinybooth", inputs: [] },
+  };
+  let active = "Default";
   if (opts.has("select")) {
-    localStorage.setItem("tinybooth.selected", JSON.stringify(opts.get("select").split(",")));
+    profiles.Default.inputs = opts.get("select").split(",").map((id) => {
+      const d = devices.find((x) => x.id === id);
+      return { kind: d.kind, device_id: id, device_name: d.name, name: null, on: true };
+    });
   }
+  if (opts.has("podcast")) {
+    const input = (id, name, on = true) => {
+      const d = devices.find((x) => x.id === id);
+      return { kind: d.kind, device_id: id, device_name: d.name, name, on };
+    };
+    profiles.Podcast = {
+      name: "Podcast",
+      folder: "/Users/you/Movies/Podcast",
+      inputs: [
+        input("fake-cam-0", "Host"), input("fake-cam-1", "Guest"), input("fake-mic-0", "Host"),
+        input("fake-mic-1", "Guest"), input("fake-mic-2", "Room", false),
+        { kind: "camera", device_id: "gone", device_name: "Old Webcam", name: "Wide shot", on: false },
+      ],
+    };
+    profiles["Screen tutorial"] = { name: "Screen tutorial", folder: "/Users/you/Movies/Tutorials", inputs: [] };
+    active = "Podcast";
+  }
+  const slugify = (name) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "device";
+  const view = () => {
+    const p = profiles[active];
+    return {
+      name: p.name,
+      folder: p.folder,
+      all: Object.keys(profiles).sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase())),
+      inputs: p.inputs.map((i) => ({ ...i, connected: devices.some((d) => d.id === i.device_id) ? i.device_id : null })),
+    };
+  };
+  const taken = (name) => Object.keys(profiles).some((n) => n.toLowerCase() === name.toLowerCase());
+  const tidy = (p) => { p.inputs = p.inputs.filter((i) => i.on || i.name); };
 
   let session = null;
   let armed = [];
@@ -86,7 +126,57 @@
       const d = devices.find((x) => x.id === id);
       return previews && d && d.kind === "camera" && armed.includes(id) ? testCard(d) : null;
     },
-    start_recording: ({ ids }) => {
+    profiles_state: () => view(),
+    switch_profile: ({ name }) => { active = name; return view(); },
+    create_profile: ({ name, duplicate }) => {
+      if (taken(name)) throw `a profile called “${name}” already exists`;
+      const from = profiles[active];
+      profiles[name] = duplicate
+        ? { ...structuredClone(from), name }
+        : { name, folder: "/Users/you/Movies/Tinybooth", inputs: [] };
+      active = name;
+      return view();
+    },
+    rename_profile: ({ name }) => {
+      if (name.toLowerCase() !== active.toLowerCase() && taken(name)) throw `a profile called “${name}” already exists`;
+      profiles[name] = { ...profiles[active], name };
+      if (name !== active) delete profiles[active];
+      active = name;
+      return view();
+    },
+    delete_profile: () => {
+      delete profiles[active];
+      active = Object.keys(profiles).sort()[0];
+      if (!active) {
+        active = "Default";
+        profiles.Default = { name: "Default", folder: "/Users/you/Movies/Tinybooth", inputs: [] };
+      }
+      return view();
+    },
+    set_input: ({ id, on, name }) => {
+      const p = profiles[active];
+      const d = devices.find((x) => x.id === id);
+      let input = p.inputs.find((i) => i.device_id === id);
+      if (!input) {
+        input = { kind: d.kind, device_id: id, device_name: d.name, name: null, on: false };
+        p.inputs.push(input);
+      }
+      if (on !== undefined && on !== null) input.on = on;
+      if (name !== undefined && name !== null) input.name = name.trim() || null;
+      tidy(p);
+      return view();
+    },
+    forget_input: ({ kind, deviceId }) => {
+      const p = profiles[active];
+      p.inputs = p.inputs.filter((i) => !(i.kind === kind && i.device_id === deviceId));
+      return view();
+    },
+    set_folder: ({ folder }) => { profiles[active].folder = folder; return view(); },
+    start_recording: () => {
+      const p = profiles[active];
+      const missing = p.inputs.filter((i) => i.on && !devices.some((d) => d.id === i.device_id));
+      if (missing.length) throw `input ${missing.map((i) => i.device_name).join(", ")} is not connected`;
+      const ids = p.inputs.filter((i) => i.on).map((i) => i.device_id);
       if (opts.has("error")) {
         throw "camera access is denied. Open System Settings → Privacy & Security → Camera, allow the app you run Tinybooth from, then restart it.";
       }
@@ -116,9 +206,10 @@
         problems: [],
         tracks: chosen.map((d) => ({
           label: d.label,
+          name: profiles[active].inputs.find((i) => i.device_id === d.id)?.name || null,
           dropouts: d.id === "fake-mic-2" ? 3 : 0,
           lost_ms: d.id === "fake-mic-2" ? 99 : 0,
-          file: `${d.label}-${d.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.${d.kind === "microphone" ? "wav" : "mov"}`,
+          file: `${d.label}-${slugify(profiles[active].inputs.find((i) => i.device_id === d.id)?.name || d.name)}.${d.kind === "microphone" ? "wav" : "mov"}`,
         })),
       };
       session = null;
@@ -138,6 +229,26 @@
     dialog: { open: async () => "/Users/you/Desktop/Podcast" },
   };
 
+  // #rename: name cam2 "Wide" through the inline editor, then start renaming mic2.
+  if (opts.has("rename")) {
+    window.addEventListener("load", () => setTimeout(() => {
+      document.querySelector('[data-rename="fake-cam-2"]').click();
+      const field = document.querySelector(".name-edit");
+      field.value = "Wide";
+      field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      setTimeout(() => document.querySelector('[data-rename="fake-mic-2"]').click(), 300);
+    }, 500));
+  }
+  // #dialog: open the "New profile" dialog.
+  if (opts.has("dialog")) {
+    window.addEventListener("load", () => setTimeout(() => {
+      document.getElementById("profile-button").click();
+      document.querySelector('[data-menu="new"]').click();
+    }, 500));
+  }
+  if (opts.has("menu")) {
+    window.addEventListener("load", () => setTimeout(() => document.getElementById("profile-button").click(), 500));
+  }
   if (opts.has("record") || opts.has("saved") || opts.has("error")) {
     window.addEventListener("load", () => setTimeout(() => {
       document.getElementById("record").click();

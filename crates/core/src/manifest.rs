@@ -38,6 +38,9 @@ pub const FORMAT_VERSION: u32 = 1;
 pub struct SessionManifest {
     pub format_version: u32,
     pub app_version: String,
+    /// The profile used for this recording, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
     /// Wall-clock time the session started, with time zone.
     pub started_at: DateTime<FixedOffset>,
     /// From session start until the last recorder stopped.
@@ -50,6 +53,9 @@ pub struct SessionManifest {
 pub struct TrackEntry {
     /// `cam0`, `mic1`, ...
     pub label: String,
+    /// The user's name for this input (from the profile), e.g. "Host".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     pub kind: DeviceKind,
     pub device_name: String,
     pub device_id: String,
@@ -126,11 +132,13 @@ mod tests {
         SessionManifest {
             format_version: FORMAT_VERSION,
             app_version: "0.1.0".into(),
+            profile: Some("Podcast".into()),
             started_at: DateTime::parse_from_rfc3339("2026-12-28T14:30:05.123+01:00").unwrap(),
             duration_ms: 1500.0,
             tracks: vec![
                 TrackEntry {
                     label: "cam0".into(),
+                    name: Some("Host".into()),
                     kind: DeviceKind::Camera,
                     device_name: "Cam".into(),
                     device_id: "c0".into(),
@@ -144,6 +152,7 @@ mod tests {
                 },
                 TrackEntry {
                     label: "mic0".into(),
+                    name: None,
                     kind: DeviceKind::Microphone,
                     device_name: "Mic".into(),
                     device_id: "m0".into(),
@@ -157,6 +166,7 @@ mod tests {
                 },
                 TrackEntry {
                     label: "mic1".into(),
+                    name: None,
                     kind: DeviceKind::Microphone,
                     device_name: "Broken".into(),
                     device_id: "m1".into(),

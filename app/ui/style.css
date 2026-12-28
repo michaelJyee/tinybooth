@@ -82,11 +82,50 @@ h1 {
   margin: 0 0 2px;
 }
 
+.top-text { min-width: 0; }
+
+/* "Podcast ▾  saves to ~/Movies/Podcast" */
+.profile-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.profile-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px 2px 8px;
+  margin-left: -8px;
+  border-radius: 6px;
+  font-weight: 600;
+  max-width: 180px;
+  flex: none;
+}
+.profile-button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.profile-button svg {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.profile-button:hover, .profile-button[aria-expanded="true"] { background: var(--line); }
+.profile-button:disabled { cursor: default; background: none; }
+.profile-button:disabled svg { visibility: hidden; }
+
 .folder {
   display: flex;
   gap: 4px;
   color: var(--muted);
-  max-width: 300px;
+  min-width: 0;
   text-align: left;
 }
 .folder-path {
@@ -184,6 +223,74 @@ label.row:hover { background: color-mix(in srgb, var(--line) 35%, transparent); 
 }
 .row-detail { color: var(--muted); font-size: 12px; }
 
+/* Input names: "Host  Insta360 Link 2  ✎" */
+.row-name {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+.input-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 0 1 auto;
+}
+.device-name {
+  color: var(--muted);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 0 1000 auto;
+}
+.rename {
+  flex: none;
+  align-self: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  opacity: 0;
+}
+.rename svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linejoin: round;
+}
+label.row:hover .rename, .rename:focus-visible { opacity: 1; }
+.rename:hover { background: var(--line); color: var(--text); }
+body.recording .rename { display: none; }
+.name-edit {
+  font: inherit;
+  color: inherit;
+  width: 100%;
+  max-width: 220px;
+  height: 22px;
+  padding: 0 6px;
+  margin-left: -7px;
+  align-self: center;
+  box-sizing: border-box;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--surface);
+  outline: none;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+/* An input saved in the profile whose device isn't plugged in. */
+.row.missing .row-text { opacity: 0.6; }
+.row.missing .switch { opacity: 0.4; }
+.row.missing.on .switch { background: var(--accent); }
+.row.missing.on .switch::after { transform: translateX(14px); }
+body.recording .row.missing { display: none; }
+
 /* Health: a coloured dot plus what the device is delivering. */
 .health {
   display: flex;
@@ -240,7 +347,7 @@ label.row:hover { background: color-mix(in srgb, var(--line) 35%, transparent); 
 }
 
 /* The toggle switch: a real checkbox, visually replaced. */
-.row input {
+.row input[type="checkbox"] {
   position: absolute;
   opacity: 0;
   pointer-events: none;
@@ -408,3 +515,93 @@ body.busy .record-glyph { opacity: 0.5; }
 .row:has(.preview) { align-items: flex-start; }
 .row:has(.preview) .switch,
 .row:has(.preview) .tag { margin-top: 2px; }
+
+/* Profile menu ---------------------------------------------------------- */
+.menu {
+  position: fixed;
+  z-index: 10;
+  min-width: 200px;
+  max-width: 280px;
+  padding: 5px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.18);
+}
+.menu button {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 6px;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.menu button:hover { background: var(--accent); color: #fff; }
+.menu .check { width: 18px; flex: none; }
+.menu hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 5px 2px;
+}
+.menu [data-menu] { padding-left: 26px; }
+.menu .danger { color: var(--accent); }
+
+/* Name / confirm dialog ------------------------------------------------- */
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  background: rgba(0, 0, 0, 0.25);
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+.dialog {
+  width: 100%;
+  max-width: 320px;
+  padding: 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.25);
+}
+.dialog h3 {
+  margin: 0 0 10px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.dialog p {
+  margin: 0 0 12px;
+  color: var(--muted);
+}
+.dialog input {
+  width: 100%;
+  font: inherit;
+  color: inherit;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--bg);
+  outline: none;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.dialog input:focus { border-color: var(--accent); }
+.dialog-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+}
+.dialog-buttons .secondary { width: auto; padding: 6px 14px; }
+.primary {
+  padding: 6px 14px;
+  border-radius: 8px;
+  background: var(--text);
+  color: var(--surface);
+  font-weight: 600;
+}
+.primary.danger { background: var(--accent); color: #fff; }

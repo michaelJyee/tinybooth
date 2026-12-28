@@ -3,7 +3,9 @@
 
 use std::path::Path;
 
+use tinybooth_core::Profile;
 use tinybooth_core::manifest::TrackEntry;
+use tinybooth_core::profile::ResolvedInput;
 use tinybooth_core::{DeviceInfo, DeviceKind, HealthLevel, Permission, SessionReport, TrackStatus};
 
 /// Minimal ANSI styling, disabled when output isn't a terminal or `NO_COLOR`
@@ -106,7 +108,10 @@ pub fn devices(list: &[DeviceInfo], style: Style) -> String {
 pub fn recording_header(dir: &Path, devices: &[DeviceInfo], until: Option<&str>, style: Style) -> String {
     let mut out = format!("{} Recording to {}\n", style.red("●"), style.bold(&tilde(dir)));
     for d in devices {
-        out.push_str(&format!("  {:<8}{}\n", d.label(), d.name));
+        match &d.nickname {
+            Some(nick) => out.push_str(&format!("  {:<8}{nick} ({})\n", d.label(), d.name)),
+            None => out.push_str(&format!("  {:<8}{}\n", d.label(), d.name)),
+        }
     }
     out.push_str(&style.dim(&match until {
         Some(d) => format!("Stops after {d}, or press Ctrl+C."),
@@ -184,6 +189,66 @@ pub fn summary(report: &SessionReport, style: Style) -> String {
     out
 }
 
+/// The `tinybooth profiles` listing.
+pub fn profiles(
+    list: &[(&Profile, Vec<ResolvedInput>)],
+    active: Option<&str>,
+    dir: &Path,
+    style: Style,
+) -> String {
+    if list.is_empty() {
+        return format!(
+            "No profiles yet. Create one in the Tinybooth app (the profile menu at the top).\n{}\n",
+            style.dim(&format!("Profiles are stored in {}", tilde(dir)))
+        );
+    }
+    let is_active = |p: &Profile| active.is_some_and(|a| a.eq_ignore_ascii_case(&p.name));
+    let name_width = list
+        .iter()
+        .flat_map(|(_, inputs)| inputs.iter().filter_map(|r| r.input.name.as_ref()))
+        .map(|n| n.chars().count())
+        .max()
+        .unwrap_or(0)
+        .max(8);
+    let mut out = String::new();
+    for (profile, inputs) in list {
+        let mark = if is_active(profile) { "*" } else { " " };
+        out.push_str(&format!(
+            "{mark} {}  {}\n",
+            style.bold(&profile.name),
+            style.dim(&format!("→ {}", tilde(&profile.output_root())))
+        ));
+        let on: Vec<&ResolvedInput> = inputs.iter().filter(|r| r.input.on).collect();
+        if on.is_empty() {
+            out.push_str(&format!("    {}\n", style.dim("nothing switched on")));
+        }
+        for r in on {
+            let name = r.input.name.as_deref().unwrap_or("");
+            match &r.device {
+                Some(d) => out.push_str(&format!(
+                    "    {:<8}{name:<name_width$}  {}\n",
+                    d.label(),
+                    r.input.device_name
+                )),
+                None => out.push_str(&format!(
+                    "    {:<8}{name:<name_width$}  {}  {}\n",
+                    "–",
+                    r.input.device_name,
+                    style.red("not connected")
+                )),
+            }
+        }
+        out.push('\n');
+    }
+    out.push_str(&style.dim(&format!(
+        "Record with e.g.: tinybooth record --profile \"{}\"\nProfiles are stored in {}",
+        list[0].0.name,
+        tilde(dir)
+    )));
+    out.push('\n');
+    out
+}
+
 /// One line of `tinybooth doctor`.
 pub fn permission_line(kind: DeviceKind, permission: Permission, style: Style) -> String {
     let (mark, text) = match permission {
@@ -250,6 +315,9 @@ mod tests {
         let text = recording_header(Path::new("/tmp/s"), &devices_fixture(), None, Style::PLAIN);
         assert!(text.starts_with("● Recording to /tmp/s\n"));
         assert!(text.contains("  cam0    FaceTime HD Camera\n"));
+        let named = vec![devices_fixture()[0].clone().with_nickname(Some("Host"))];
+        let text = recording_header(Path::new("/tmp/s"), &named, None, Style::PLAIN);
+        assert!(text.contains("  cam0    Host (FaceTime HD Camera)\n"), "{text}");
         assert!(text.ends_with("Press Ctrl+C to stop.\n"));
         let timed = recording_header(Path::new("/tmp/s"), &[], Some("10s"), Style::PLAIN);
         assert!(timed.contains("Stops after 10s"));
@@ -287,6 +355,7 @@ mod tests {
     fn summary_lists_files_offsets_and_errors() {
         let entry = |label: &str, file: &str, offset: Option<f64>, error: Option<&str>| TrackEntry {
             label: label.into(),
+            name: None,
             kind: DeviceKind::Camera,
             device_name: "x".into(),
             device_id: "x".into(),
@@ -303,6 +372,7 @@ mod tests {
             manifest: SessionManifest {
                 format_version: 1,
                 app_version: "0.1.0".into(),
+                profile: None,
                 started_at: chrono::DateTime::parse_from_rfc3339("2026-12-28T10:00:00Z").unwrap(),
                 duration_ms: 61_500.0,
                 tracks: vec![

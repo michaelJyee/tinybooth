@@ -82,6 +82,10 @@ pub struct DeviceInfo {
     /// Optional one-line extra info, e.g. "1920x1080" or "48 kHz, 2 ch".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// The name the user gave this input in a profile, e.g. "Host". Used in
+    /// file names and `session.json` instead of the device's own name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nickname: Option<String>,
 }
 
 impl DeviceInfo {
@@ -93,7 +97,23 @@ impl DeviceInfo {
             index: 0,
             name: name.into(),
             detail: None,
+            nickname: None,
         }
+    }
+
+    /// Builder-style helper to attach [`DeviceInfo::nickname`]. Blank names
+    /// are ignored.
+    pub fn with_nickname(mut self, nickname: Option<&str>) -> Self {
+        self.nickname = nickname
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .map(String::from);
+        self
+    }
+
+    /// The user's name for this input if there is one, else the device name.
+    pub fn display_name(&self) -> &str {
+        self.nickname.as_deref().unwrap_or(&self.name)
     }
 
     /// Builder-style helper to attach [`DeviceInfo::detail`].

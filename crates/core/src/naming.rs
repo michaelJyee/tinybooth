@@ -51,7 +51,7 @@ pub fn track_file_name(device: &DeviceInfo) -> String {
     format!(
         "{}-{}.{}",
         device.label(),
-        slug(&device.name),
+        slug(device.display_name()),
         device.kind.file_extension()
     )
 }
@@ -121,6 +121,18 @@ mod tests {
         let mut cam = DeviceInfo::new("id", DeviceKind::Camera, "Logitech C920");
         cam.index = 1;
         assert_eq!(track_file_name(&cam), "cam1-logitech-c920.mov");
+        let named = cam.clone().with_nickname(Some("Guest (left)"));
+        assert_eq!(
+            track_file_name(&named),
+            "cam1-guest-left.mov",
+            "the user's name wins"
+        );
+        let blank = cam.with_nickname(Some("   "));
+        assert_eq!(
+            track_file_name(&blank),
+            "cam1-logitech-c920.mov",
+            "blank names are ignored"
+        );
 
         let mic = DeviceInfo::new("id", DeviceKind::Microphone, "Rode NT-USB");
         assert_eq!(track_file_name(&mic), "mic0-rode-nt-usb.wav");

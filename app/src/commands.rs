@@ -3,13 +3,13 @@
 //! The functions here are plain Rust taking a [`Studio`], so they are unit
 //! tested without starting a window; `main.rs` wraps them as Tauri commands.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use base64::Engine;
 use serde::Serialize;
 use tinybooth_core::manifest::TrackEntry;
 use tinybooth_core::studio::default_output_root;
-use tinybooth_core::{DeviceInfo, DeviceKind, Studio};
+use tinybooth_core::{DeviceInfo, DeviceKind, ProfileStore, Studio};
 
 /// A device as the UI sees it.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -31,6 +31,28 @@ impl From<&DeviceInfo> for DeviceView {
             detail: d.detail.clone(),
         }
     }
+}
+
+/// One input of the current profile, as the UI sees it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct InputView {
+    pub kind: DeviceKind,
+    pub device_id: String,
+    pub device_name: String,
+    pub name: Option<String>,
+    pub on: bool,
+    /// Id of the connected device this input refers to; `None` = unplugged.
+    pub connected: Option<String>,
+}
+
+/// The current profile plus the names of all profiles.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ProfilesView {
+    pub name: String,
+    /// Where recordings go (full path).
+    pub folder: String,
+    pub inputs: Vec<InputView>,
+    pub all: Vec<String>,
 }
 
 /// Result of a finished recording, as the UI sees it.
@@ -62,16 +84,6 @@ pub fn default_folder() -> String {
     default_output_root().display().to_string()
 }
 
-/// `~/x` → `/Users/me/x`, so a folder typed or remembered with `~` works.
-pub fn expand_home(path: &str) -> PathBuf {
-    match (path.strip_prefix("~"), std::env::var_os("HOME")) {
-        (Some(rest), Some(home)) if rest.is_empty() || rest.starts_with('/') => {
-            PathBuf::from(home).join(rest.trim_start_matches('/'))
-        }
-        _ => PathBuf::from(path),
-    }
-}
-
 /// Switch on exactly these devices (opening cameras for preview and health,
 /// closing the rest). Returns one message per device that couldn't be opened.
 pub fn select_devices(studio: &Studio, ids: &[String]) -> CmdResult<Vec<String>> {
@@ -93,14 +105,147 @@ pub fn preview(studio: &Studio, id: &str) -> Option<String> {
     Some(format!("data:image/jpeg;base64,{encoded}"))
 }
 
-pub fn start_recording(studio: &Studio, ids: &[String], folder: &str) -> CmdResult<String> {
-    let devices = studio.resolve_ids(ids).map_err(err)?;
-    let root = if folder.trim().is_empty() {
-        default_output_root()
+// ---------------------------------------------------------------- profiles --
+
+/// The current profile (creating "Default" if there are none).
+pub fn profiles_state(studio: &Studio, store: &ProfileStore) -> CmdResult<ProfilesView> {
+    let profile = store.active().map_err(err)?;
+    let devices = studio.devices().map_err(err)?;
+    let inputs = profile
+        .resolve(&devices)
+        .into_iter()
+        .map(|r| InputView {
+            kind: r.input.kind,
+            device_id: r.input.device_id,
+            device_name: r.input.device_name,
+            name: r.input.name,
+            on: r.input.on,
+            connected: r.device.map(|d| d.id),
+        })
+        .collect();
+    Ok(ProfilesView {
+        folder: profile.output_root().display().to_string(),
+        name: profile.name,
+        inputs,
+        all: store.list().map_err(err)?.into_iter().map(|p| p.name).collect(),
+    })
+}
+
+fn not_while_recording(studio: &Studio) -> CmdResult<()> {
+    if studio.is_recording() {
+        return Err("stop recording first".into());
+    }
+    Ok(())
+}
+
+/// Change the current profile with `edit`, save it, and return the new state.
+fn edit_profile(
+    studio: &Studio,
+    store: &ProfileStore,
+    edit: impl FnOnce(&mut tinybooth_core::Profile, &[DeviceInfo]) -> CmdResult<()>,
+) -> CmdResult<ProfilesView> {
+    not_while_recording(studio)?;
+    let mut profile = store.active().map_err(err)?;
+    let devices = studio.devices().map_err(err)?;
+    edit(&mut profile, &devices)?;
+    store.save(&profile).map_err(err)?;
+    profiles_state(studio, store)
+}
+
+pub fn switch_profile(studio: &Studio, store: &ProfileStore, name: &str) -> CmdResult<ProfilesView> {
+    not_while_recording(studio)?;
+    let profile = store.get(name).map_err(err)?;
+    store.set_active(&profile.name).map_err(err)?;
+    profiles_state(studio, store)
+}
+
+/// Create a profile (empty, or a copy of the current one) and switch to it.
+pub fn create_profile(
+    studio: &Studio,
+    store: &ProfileStore,
+    name: &str,
+    duplicate: bool,
+) -> CmdResult<ProfilesView> {
+    not_while_recording(studio)?;
+    let current = if duplicate {
+        Some(store.active().map_err(err)?)
     } else {
-        expand_home(folder.trim())
+        None
     };
-    let dir = studio.start(&devices, &root).map_err(err)?;
+    let profile = store.create(name, current.as_ref()).map_err(err)?;
+    store.set_active(&profile.name).map_err(err)?;
+    profiles_state(studio, store)
+}
+
+pub fn rename_profile(studio: &Studio, store: &ProfileStore, name: &str) -> CmdResult<ProfilesView> {
+    not_while_recording(studio)?;
+    let current = store.active().map_err(err)?;
+    store.rename(&current.name, name).map_err(err)?;
+    profiles_state(studio, store)
+}
+
+/// Delete the current profile; another one (or a new "Default") takes over.
+pub fn delete_profile(studio: &Studio, store: &ProfileStore) -> CmdResult<ProfilesView> {
+    not_while_recording(studio)?;
+    let current = store.active().map_err(err)?;
+    store.delete(&current.name).map_err(err)?;
+    profiles_state(studio, store)
+}
+
+/// Switch a connected device on/off and/or name it (`""` removes the name).
+pub fn set_input(
+    studio: &Studio,
+    store: &ProfileStore,
+    id: &str,
+    on: Option<bool>,
+    name: Option<String>,
+) -> CmdResult<ProfilesView> {
+    edit_profile(studio, store, |profile, devices| {
+        let device = devices
+            .iter()
+            .find(|d| d.id == id)
+            .ok_or_else(|| "that device is no longer connected".to_string())?;
+        if let Some(on) = on {
+            profile.set_on(device, devices, on);
+        }
+        if let Some(name) = name {
+            profile.set_name(device, devices, Some(&name));
+        }
+        Ok(())
+    })
+}
+
+/// Remove an unplugged input from the current profile.
+pub fn forget_input(
+    studio: &Studio,
+    store: &ProfileStore,
+    kind: DeviceKind,
+    device_id: &str,
+) -> CmdResult<ProfilesView> {
+    edit_profile(studio, store, |profile, _| {
+        profile
+            .inputs
+            .retain(|i| !(i.kind == kind && i.device_id == device_id));
+        Ok(())
+    })
+}
+
+pub fn set_folder(studio: &Studio, store: &ProfileStore, folder: &str) -> CmdResult<ProfilesView> {
+    edit_profile(studio, store, |profile, _| {
+        profile.folder = Some(folder.trim().to_string()).filter(|f| !f.is_empty());
+        Ok(())
+    })
+}
+
+/// Record the current profile's switched-on inputs into its folder.
+pub fn start_recording(studio: &Studio, store: &ProfileStore) -> CmdResult<String> {
+    let profile = store.active().map_err(err)?;
+    let devices = profile
+        .recording_devices(&studio.devices().map_err(err)?)
+        .map_err(err)?;
+    let dir = studio
+        .start_with_profile(&devices, &profile.output_root(), Some(profile.name.clone()))
+        .map_err(err)?;
     Ok(dir.display().to_string())
 }
 
@@ -144,6 +289,12 @@ mod tests {
         Studio::new(Box::new(FakeBackend::demo())).with_previews(true)
     }
 
+    fn store() -> (tempfile::TempDir, ProfileStore) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ProfileStore::new(dir.path());
+        (dir, store)
+    }
+
     #[test]
     fn lists_devices_with_labels() {
         let devices = list_devices(&studio()).unwrap();
@@ -155,19 +306,120 @@ mod tests {
     }
 
     #[test]
-    fn start_and_stop_round_trip() {
-        let studio = studio();
-        let root = tempfile::tempdir().unwrap();
-        let ids = vec!["fake-cam-0".to_string(), "fake-mic-0".to_string()];
-        let dir = start_recording(&studio, &ids, root.path().to_str().unwrap()).unwrap();
-        assert!(Path::new(&dir).starts_with(root.path()));
-        assert!(studio.status().recording);
+    fn first_launch_gets_a_default_profile() {
+        let (_dir, store) = store();
+        let view = profiles_state(&studio(), &store).unwrap();
+        assert_eq!(view.name, "Default");
+        assert_eq!(view.all, ["Default"]);
+        assert!(view.inputs.is_empty());
+        assert!(view.folder.ends_with("Tinybooth"));
+    }
 
+    #[test]
+    fn named_profile_records_named_files_into_its_folder() {
+        let studio = studio();
+        let (_dir, store) = store();
+        let out = tempfile::tempdir().unwrap();
+        create_profile(&studio, &store, "Podcast", false).unwrap();
+        set_folder(&studio, &store, out.path().to_str().unwrap()).unwrap();
+        set_input(&studio, &store, "fake-cam-1", Some(true), Some("Guest".into())).unwrap();
+        let view = set_input(&studio, &store, "fake-mic-0", Some(true), None).unwrap();
+        assert_eq!(view.name, "Podcast");
+        assert_eq!(view.inputs.len(), 2);
+        assert_eq!(view.inputs[0].connected.as_deref(), Some("fake-cam-1"));
+
+        let dir = start_recording(&studio, &store).unwrap();
+        assert!(Path::new(&dir).starts_with(out.path()));
         let report = stop_recording(&studio).unwrap();
-        assert_eq!(report.dir, dir);
-        assert_eq!(report.tracks.len(), 2);
-        assert!(report.problems.is_empty());
-        assert!(Path::new(&dir).join("session.json").exists());
+        let files: Vec<_> = report.tracks.iter().map(|t| t.file.as_str()).collect();
+        assert_eq!(files, ["cam1-guest.mov", "mic0-built-in-microphone.wav"]);
+        assert_eq!(report.tracks[0].name.as_deref(), Some("Guest"));
+    }
+
+    #[test]
+    fn switching_duplicating_renaming_and_deleting() {
+        let studio = studio();
+        let (_dir, store) = store();
+        create_profile(&studio, &store, "Podcast", false).unwrap();
+        set_input(&studio, &store, "fake-cam-0", Some(true), Some("Host".into())).unwrap();
+
+        let copy = create_profile(&studio, &store, "Podcast 2", true).unwrap();
+        assert_eq!(copy.name, "Podcast 2");
+        assert_eq!(
+            copy.inputs[0].name.as_deref(),
+            Some("Host"),
+            "duplicate copies inputs"
+        );
+        assert_eq!(copy.all, ["Podcast", "Podcast 2"]);
+
+        let renamed = rename_profile(&studio, &store, "Interview").unwrap();
+        assert_eq!(renamed.name, "Interview");
+        assert!(
+            create_profile(&studio, &store, "podcast", false)
+                .unwrap_err()
+                .contains("already exists")
+        );
+
+        let back = switch_profile(&studio, &store, "Podcast").unwrap();
+        assert_eq!(back.name, "Podcast");
+        let after = delete_profile(&studio, &store).unwrap();
+        assert_eq!(after.all, ["Interview"]);
+        assert_eq!(after.name, "Interview");
+    }
+
+    #[test]
+    fn renaming_an_input_and_clearing_the_name() {
+        let studio = studio();
+        let (_dir, store) = store();
+        set_input(&studio, &store, "fake-mic-2", None, Some("  Guest  ".into())).unwrap();
+        let view = profiles_state(&studio, &store).unwrap();
+        assert_eq!(view.inputs[0].name.as_deref(), Some("Guest"));
+        assert!(!view.inputs[0].on, "naming doesn't switch it on");
+        let view = set_input(&studio, &store, "fake-mic-2", None, Some("".into())).unwrap();
+        assert!(view.inputs.is_empty(), "unnamed and off: forgotten");
+    }
+
+    #[test]
+    fn unplugged_inputs_are_shown_and_can_be_forgotten() {
+        let studio = studio();
+        let (_dir, store) = store();
+        let mut p = store.active().unwrap();
+        p.inputs.push(tinybooth_core::profile::ProfileInput {
+            kind: DeviceKind::Camera,
+            device_id: "gone".into(),
+            device_name: "Old Webcam".into(),
+            name: Some("Wide".into()),
+            on: true,
+        });
+        store.save(&p).unwrap();
+        let view = profiles_state(&studio, &store).unwrap();
+        assert_eq!(view.inputs[0].connected, None);
+        let err = start_recording(&studio, &store).unwrap_err();
+        assert!(
+            err.contains("Old Webcam") && err.contains("not connected"),
+            "{err}"
+        );
+        let view = forget_input(&studio, &store, DeviceKind::Camera, "gone").unwrap();
+        assert!(view.inputs.is_empty());
+    }
+
+    #[test]
+    fn profiles_cannot_change_while_recording() {
+        let studio = studio();
+        let (_dir, store) = store();
+        let out = tempfile::tempdir().unwrap();
+        set_folder(&studio, &store, out.path().to_str().unwrap()).unwrap();
+        set_input(&studio, &store, "fake-mic-0", Some(true), None).unwrap();
+        start_recording(&studio, &store).unwrap();
+        assert_eq!(
+            create_profile(&studio, &store, "X", false).unwrap_err(),
+            "stop recording first"
+        );
+        assert_eq!(
+            set_input(&studio, &store, "fake-mic-1", Some(true), None).unwrap_err(),
+            "stop recording first"
+        );
+        stop_recording(&studio).unwrap();
     }
 
     #[test]
@@ -197,28 +449,18 @@ mod tests {
     #[test]
     fn errors_become_readable_strings() {
         let studio = studio();
-        let root = tempfile::tempdir().unwrap();
-        let folder = root.path().to_str().unwrap();
+        let (_dir, store) = store();
         assert!(
-            start_recording(&studio, &[], folder)
+            start_recording(&studio, &store)
                 .unwrap_err()
                 .contains("nothing to record")
         );
-        assert!(
-            start_recording(&studio, &["gone".into()], folder)
-                .unwrap_err()
-                .contains("no longer connected")
-        );
         assert_eq!(stop_recording(&studio).unwrap_err(), "nothing is being recorded");
-    }
-
-    #[test]
-    fn expands_home_folder() {
-        let home = std::env::var("HOME").unwrap();
-        assert_eq!(expand_home("~/Movies"), PathBuf::from(&home).join("Movies"));
-        assert_eq!(expand_home("~"), PathBuf::from(&home));
-        assert_eq!(expand_home("/tmp/x"), PathBuf::from("/tmp/x"));
-        assert_eq!(expand_home("~other/x"), PathBuf::from("~other/x"));
+        assert!(
+            switch_profile(&studio, &store, "nope")
+                .unwrap_err()
+                .contains("no profile called")
+        );
     }
 
     #[test]
