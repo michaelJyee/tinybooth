@@ -72,9 +72,6 @@ Record the phone's own screen, with nothing to install on it:
 Hold the phone the way you want it (upright or sideways) before you start.
 Not showing up? See the [guide](docs/GUIDE.md#using-the-app).
 
-> New since 0.3.1: until the next release, [build it yourself](#build-it-yourself)
-> to use this.
-
 ## Features
 
 - **Screens, apps, single windows or a plugged-in iPhone**, each recorded to
