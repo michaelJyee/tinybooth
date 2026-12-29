@@ -102,10 +102,14 @@
 
   function health(d) {
     const recording = session && session.ids.includes(d.id);
-    const level = d.id === "fake-cam-2" ? "struggling" : d.id === "fake-mic-2" ? "dropping" : "good";
+    // fake-cam-1 hiccups for 2 s out of every 12 while recording (for the sparklines).
+    const hiccup = recording && d.id === "fake-cam-1" && (Date.now() / 1000) % 12 < 2;
+    const level = d.id === "fake-cam-2" ? "struggling" : d.id === "fake-mic-2" ? "dropping"
+      : hiccup ? "dropping" : "good";
     const expected = d.kind === "camera" ? 30 : d.kind === "microphone" ? 48000 : null;
-    const bits = d.kind === "microphone" ? 1536000
+    let bits = d.kind === "microphone" ? 1536000
       : recording ? (d.kind === "camera" ? 7.5e6 : 11e6) + Math.random() * 1e6 : null;
+    if (hiccup) bits *= 0.35;
     return {
       level,
       rate: expected && (level === "struggling" ? expected * 0.7 : expected),

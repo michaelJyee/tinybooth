@@ -319,6 +319,15 @@ body.recording .row.missing { display: none; }
 .dot.dropping { background: var(--accent); }
 .dot.unknown { background: var(--meter-off); }
 
+/* Sparkline: data rate over the last minute, while recording. */
+.spark {
+  width: 72px;
+  height: 14px;
+  margin-left: auto; /* lined up on the right, whatever the text's length */
+  padding-left: 8px;
+  flex: none;
+}
+
 /* Small camera preview (only for switched-on cameras). */
 .preview {
   margin-top: 8px;

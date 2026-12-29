@@ -26,6 +26,9 @@ const KINDS = [
 ];
 
 const POLL_MS = 125;
+// Sparklines: one point every half second, the last minute.
+const SPARK_EVERY_MS = 500;
+const SPARK_POINTS = 120;
 
 const HEALTH_TITLES = {
   good: "Healthy: all data is arriving",
@@ -54,6 +57,9 @@ const state = {
   previewSeq: {},
   previewUrl: {},
   previewLoading: new Set(),
+  // While recording: recent data rate and health per device, for the
+  // sparklines. id -> [{ at, bits, level }], oldest first.
+  history: {},
   // macOS permission per kind: "granted", "denied", "not_determined", "restricted".
   permissions: {},
 };
@@ -380,6 +386,68 @@ function describeHealth(device, track) {
   return parts.join(" · ");
 }
 
+// Sparklines ------------------------------------------------------------
+// A thin line per input while recording: its data rate over the last
+// minute, colored like the health light (green / yellow / red) at each
+// moment, so a dropout stays visible as a red dip after the light recovers.
+
+function recordHistory(tracks) {
+  const now = performance.now();
+  for (const track of tracks) {
+    const points = (state.history[track.id] ||= []);
+    const last = points[points.length - 1];
+    if (last && now - last.at < SPARK_EVERY_MS) continue;
+    points.push({ at: now, bits: track.health.bits_per_second || 0, level: track.health.level });
+    if (points.length > SPARK_POINTS) points.shift();
+  }
+}
+
+function sparkHtml(device) {
+  if (!state.recording) return "";
+  return `<canvas class="spark" data-spark="${escapeHtml(device.id)}" aria-hidden="true"></canvas>`;
+}
+
+function drawSpark(id) {
+  const canvas = document.querySelector(`[data-spark="${CSS.escape(id)}"]`);
+  if (!canvas) return;
+  const points = state.history[id] || [];
+  const ratio = window.devicePixelRatio || 1;
+  const width = canvas.clientWidth;
+  const height = canvas.clientHeight;
+  if (canvas.width !== Math.round(width * ratio)) {
+    canvas.width = Math.round(width * ratio);
+    canvas.height = Math.round(height * ratio);
+  }
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+  if (points.length < 2) return;
+
+  // Newest point on the right; the line grows in from the right edge.
+  const step = width / (SPARK_POINTS - 1);
+  const x0 = width - (points.length - 1) * step;
+  const top = Math.max(...points.map((p) => p.bits)) * 1.15 || 1;
+  const pad = 1.5; // keep the line inside the box
+  const y = (bits) => pad + (height - 2 * pad) * (1 - bits / top);
+  const style = getComputedStyle(document.documentElement);
+  const colors = {
+    good: style.getPropertyValue("--ok"),
+    struggling: style.getPropertyValue("--warn"),
+    dropping: style.getPropertyValue("--accent"),
+    unknown: style.getPropertyValue("--muted"),
+  };
+  ctx.lineWidth = 1.25;
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  for (let i = 1; i < points.length; i++) {
+    ctx.strokeStyle = colors[points[i].level] || colors.unknown;
+    ctx.beginPath();
+    ctx.moveTo(x0 + (i - 1) * step, y(points[i - 1].bits));
+    ctx.lineTo(x0 + i * step, y(points[i].bits));
+    ctx.stroke();
+  }
+}
+
 function healthLevel(track) {
   if (!track) return state.pending ? "unknown" : "dropping";
   return track.health.level;
@@ -409,6 +477,7 @@ function deviceRow(d) {
     ? `<span class="health" data-health="${escapeHtml(d.id)}">
          <span class="dot ${healthLevel(state.tracks[d.id])}"></span>
          <span class="health-text">${escapeHtml(describeHealth(d, state.tracks[d.id]))}</span>
+         ${sparkHtml(d)}
        </span>`
     : escapeHtml(d.detail || "");
   const url = state.previewUrl[d.id];
@@ -539,6 +608,7 @@ function render() {
     }
   }
   updateDock();
+  for (const id of Object.keys(state.history)) drawSpark(id);
 }
 
 function addButton() {
@@ -769,7 +839,9 @@ async function start() {
   try {
     await state.chain; // let earlier profile changes land first
     await invoke("start_recording");
+    state.history = {}; // each take's sparklines start empty
     state.recording = true;
+    render(); // adds the sparklines
     $("dock-main").textContent = clock(0);
     ensurePolling();
   } catch (e) {
@@ -792,7 +864,7 @@ async function stop() {
     showError(e);
   } finally {
     state.busy = false;
-    updateDock();
+    render(); // removes the sparklines
     resetMeters();
   }
 }
@@ -816,6 +888,7 @@ async function pollStatus() {
     if (status.recording && state.recording) $("dock-main").textContent = clock(status.elapsed_ms);
     state.tracks = {};
     for (const track of status.tracks) state.tracks[track.id] = track;
+    if (status.recording && state.recording) recordHistory(status.tracks);
     for (const device of selectedDevices()) updateRow(device, state.tracks[device.id]);
   } catch {
     /* a missed status update is harmless */
@@ -833,6 +906,7 @@ function updateRow(device, track) {
     health.querySelector(".health-text").textContent = describeHealth(device, track);
     health.title = track ? HEALTH_TITLES[level] : "";
   }
+  drawSpark(device.id);
   const fill = document.querySelector(`[data-meter="${CSS.escape(device.id)}"]`);
   if (fill) {
     const level = track && track.meter != null ? track.meter : 0;

@@ -169,6 +169,11 @@ The text next to the light shows what's being captured, for example
 microphone. Every dropout during a recording is also counted in the result
 card and in `session.json` (`dropouts`, `lost_ms`).
 
+While recording, each input also gets a thin line graph of its data rate over
+the last minute, in the same colors as the light. A dip that turned yellow or
+red stays visible after the light goes back to green, so you can see a hiccup
+you missed.
+
 ### Previews and performance
 
 Previews are cheap by design. The full-size video goes straight from the
