@@ -10,7 +10,6 @@
 //   #delete                         record, stop, then press "Delete take"
 //   #add                            open the "Add Camera" menu
 //   #noperm                         macOS hasn't allowed screen recording
-//   #settings                       open Settings (#settings=episode types a word)
 //   #menu                           open the profile menu after loading
 //   #record                         start recording right after loading
 //   #fast=20                        recordings run 20 times as fast (to fill the tracks)
@@ -142,12 +141,6 @@
       reason: level === "struggling" ? "running slow (21 of 30/s)" : level === "dropping" ? "data lost" : null,
     };
   }
-
-  let folderNames = { word: "" };
-  const settingsView = () => ({
-    folder_names: folderNames,
-    next_folder: `${folderNames.word || "recording"}_1`,
-  });
 
   const commands = {
     list_devices: () => devices,
@@ -301,8 +294,6 @@
       session = null;
       return report;
     },
-    settings_state: () => settingsView(),
-    set_folder_names: ({ word }) => { folderNames = { word }; return settingsView(); },
     reveal: () => null,
     delete_take: () => null,
   };
@@ -313,21 +304,6 @@
         await new Promise((r) => setTimeout(r, 30));
         if (!commands[cmd]) throw `unknown command ${cmd}`;
         return commands[cmd](args || {});
-      },
-    },
-    event: {
-      // #settings: as if "Settings…" was picked in the menu bar; #settings=episode
-      // also types that word.
-      listen: async (name, handler) => {
-        if (name !== "open-settings" || !opts.has("settings")) return;
-        setTimeout(() => {
-          handler();
-          if (opts.get("settings")) setTimeout(() => {
-            const field = document.getElementById("settings-word");
-            field.value = opts.get("settings");
-            field.dispatchEvent(new Event("input", { bubbles: true }));
-          }, 300);
-        }, 500);
       },
     },
     dialog: { open: async () => "/Users/you/Desktop/Podcast" },

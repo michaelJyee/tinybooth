@@ -115,31 +115,6 @@
     </div>
   </div>
 
-  <!-- Settings: opened from the menu bar (Tinybooth > Settings…, ⌘,). Every
-       change is saved straight away. -->
-  <div class="sheet-backdrop" id="settings" hidden>
-    <div class="sheet settings" role="dialog" aria-modal="true" aria-labelledby="settings-title">
-      <div class="sheet-head">
-        <div class="sheet-title-row">
-          <h2 id="settings-title">Settings</h2>
-          <button class="sheet-close" id="settings-close" aria-label="Close">
-            <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7" /></svg>
-          </button>
-        </div>
-      </div>
-      <div class="settings-body">
-        <label for="settings-word">Recording name</label>
-        <input type="text" id="settings-word" maxlength="40" placeholder="recording"
-               aria-describedby="settings-hint" autocomplete="off" spellcheck="false">
-        <p id="settings-hint">Each recording gets its own numbered folder.</p>
-      </div>
-      <div class="sheet-foot">
-        <span class="sheet-picked" aria-live="polite">Next recording: <strong id="settings-next"></strong></span>
-        <button class="sheet-add" id="settings-done">Done</button>
-      </div>
-    </div>
-  </div>
-
   <!-- A small dialog for typing a name or confirming (the web view has no prompt()). -->
   <div class="backdrop" id="dialog" hidden>
     <form class="dialog" id="dialog-form" method="dialog">

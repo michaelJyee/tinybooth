@@ -30,7 +30,6 @@ use crate::device::DeviceInfo;
 use crate::error::{Error, Result};
 use crate::manifest::{FORMAT_VERSION, SessionManifest, TrackEntry};
 use crate::naming;
-use crate::settings::FolderNames;
 
 /// An open device, ready to record.
 pub type Opened = (DeviceInfo, Box<dyn Source>);
@@ -105,14 +104,13 @@ pub fn open_each(backend: &dyn Backend, devices: &[DeviceInfo], ctx: &RecordCont
 pub fn begin(
     sources: Vec<Opened>,
     root: &Path,
-    folder_names: &FolderNames,
     clock: SharedClock,
 ) -> std::result::Result<ActiveSession, (Error, Vec<Opened>)> {
     if sources.is_empty() {
         return Err((Error::NothingSelected, sources));
     }
     let started_wall = Local::now();
-    let dir = match naming::create_unique_dir(root, &folder_names.next(root)) {
+    let dir = match naming::create_unique_dir(root, &naming::next_session_dir_name(root)) {
         Ok(dir) => dir,
         Err(e) => return Err((e, sources)),
     };
@@ -325,7 +323,7 @@ mod tests {
         let sources = open_each(backend, devices, &ctx)
             .into_iter()
             .collect::<Result<_>>()?;
-        begin(sources, root, &FolderNames::default(), clock).map_err(|(e, _sources)| e)
+        begin(sources, root, clock).map_err(|(e, _sources)| e)
     }
 
     impl ActiveSession {
@@ -443,14 +441,9 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let sources = open_all(&backend, &devices[..3]).unwrap();
 
-        let (err, sources) = begin(
-            sources,
-            root.path(),
-            &FolderNames::default(),
-            MonotonicClock::shared(),
-        )
-        .err()
-        .unwrap();
+        let (err, sources) = begin(sources, root.path(), MonotonicClock::shared())
+            .err()
+            .unwrap();
         assert!(err.to_string().contains("cam1"), "{err}");
         assert!(entries(root.path()).is_empty());
         assert_eq!(sources.len(), 3, "all sources returned, still open");
@@ -473,26 +466,16 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let sources = open_all(&backend, &devices[..2]).unwrap();
 
-        let mut first = begin(
-            sources,
-            root.path(),
-            &FolderNames::default(),
-            MonotonicClock::shared(),
-        )
-        .ok()
-        .unwrap();
+        let mut first = begin(sources, root.path(), MonotonicClock::shared())
+            .ok()
+            .unwrap();
         first.finish().unwrap();
         let sources = first.into_sources();
         assert_eq!(log.count("close"), 0, "still open after the first take");
 
-        let second = begin(
-            sources,
-            root.path(),
-            &FolderNames::default(),
-            MonotonicClock::shared(),
-        )
-        .ok()
-        .unwrap();
+        let second = begin(sources, root.path(), MonotonicClock::shared())
+            .ok()
+            .unwrap();
         second.stop().unwrap();
         assert_eq!(log.count("open"), 2, "never reopened");
         assert_eq!(log.count("start"), 4);
@@ -613,14 +596,9 @@ mod tests {
             .err()
             .unwrap();
         assert!(matches!(err, Error::NothingSelected));
-        let (err, _) = begin(
-            vec![],
-            root.path(),
-            &FolderNames::default(),
-            MonotonicClock::shared(),
-        )
-        .err()
-        .unwrap();
+        let (err, _) = begin(vec![], root.path(), MonotonicClock::shared())
+            .err()
+            .unwrap();
         assert!(matches!(err, Error::NothingSelected));
     }
 

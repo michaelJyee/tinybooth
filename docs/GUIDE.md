@@ -115,16 +115,11 @@ Profiles are small JSON files in
 `~/Library/Application Support/Tinybooth/profiles/`, shared with the
 command line. You can back them up or copy them to another Mac.
 
-### Settings
+### Recording folders
 
-Each recording gets its own folder: `recording_1`, `recording_2`, … To use
-another word, open **Tinybooth → Settings…** in the menu bar (or press **⌘,**)
-and type it: `episode` gives `episode_1`, `episode_2`, … Leave it empty to go
-back to `recording`. Numbers count up from the highest one already in the
-folder you save to. The date and time are in each recording's `session.json`.
-
-The name applies to every profile and to the command line. It's kept in
-`~/Library/Application Support/Tinybooth/settings.json`.
+Each recording gets its own folder: `recording_1`, `recording_2`, … Numbers
+count up from the highest one already in the folder you save to. The date and
+time are in each recording's `session.json`.
 
 ### The health light
 

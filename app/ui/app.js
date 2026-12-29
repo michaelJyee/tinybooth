@@ -431,8 +431,7 @@ function checkDevicesNow() {
   const inTheWay = document.hidden
     || document.querySelector(".name-edit")
     || !$("add-menu").hidden || !$("profile-menu").hidden
-    || !$("dialog").hidden || !$("screen-sheet").hidden || !$("result").hidden
-    || !$("settings").hidden;
+    || !$("dialog").hidden || !$("screen-sheet").hidden || !$("result").hidden;
   if (!inTheWay) refreshDevices();
 }
 
@@ -522,7 +521,7 @@ function deviceRow(d) {
 }
 
 // Where a switched-on input's file goes. Each recording gets a new folder
-// (recording_1, recording_2, …: see Settings), shown as "…" here.
+// (recording_1, recording_2, …), shown as "…" here.
 function savePath(d) {
   const file = inputFor(d)?.file;
   if (!file || !state.profile) return "";
@@ -538,7 +537,7 @@ function savePathHtml(d) {
   const path = savePath(d);
   if (!path) return "";
   return `<div class="save-path"
-       title="Each recording gets its own folder. Choose how they are named in Settings (menu bar).">${pathHtml(path)}</div>`;
+       title="Each recording gets its own folder: recording_1, recording_2, …">${pathHtml(path)}</div>`;
 }
 
 // Inputs macOS hasn't given access to yet: a button to ask (or to open the
@@ -1672,48 +1671,6 @@ async function revealLast() {
   }
 }
 
-// --------------------------------------------------------------- settings --
-// Opened from the menu bar (see `menu_bar` in main.rs).
-
-let settingsFocus = null; // what had the focus before
-
-async function openSettings() {
-  // One window at a time; a question or a result needs an answer first.
-  if (state.busy || !$("dialog").hidden || !$("result").hidden || !$("settings").hidden) return;
-  closeMenu();
-  closeAddMenu();
-  closeScreenSheet();
-  try {
-    const view = await invoke("settings_state");
-    $("settings-word").value = view.folder_names.word;
-    $("settings-next").textContent = view.next_folder;
-  } catch (e) {
-    return showError(e);
-  }
-  settingsFocus = document.activeElement;
-  $("settings").hidden = false;
-  $("settings-word").select();
-}
-
-function closeSettings() {
-  if ($("settings").hidden) return;
-  $("settings").hidden = true;
-  settingsFocus?.focus?.();
-}
-
-/// Saves as you type. Left empty, folders are called recording_1, recording_2, …
-function saveFolderNames() {
-  const word = $("settings-word").value;
-  queue(async () => {
-    try {
-      $("settings-next").textContent = (await invoke("set_folder_names", { word })).next_folder;
-    } catch (e) {
-      closeSettings(); // the error banner is behind it
-      showError(e);
-    }
-  });
-}
-
 // ------------------------------------------------------------------ setup --
 
 async function init() {
@@ -1754,13 +1711,6 @@ async function init() {
     if (!$("add-menu").hidden && !e.target.closest("#add-menu")) closeAddMenu();
   });
   $("banner-close").addEventListener("click", hideError);
-  tauri.event?.listen("open-settings", openSettings);
-  $("settings-close").addEventListener("click", closeSettings);
-  $("settings-done").addEventListener("click", closeSettings);
-  $("settings-word").addEventListener("input", saveFolderNames);
-  $("settings-word").addEventListener("keydown", (e) => {
-    if (e.key === "Enter") closeSettings();
-  });
   $("result-close").addEventListener("click", closeResult);
   $("result-done").addEventListener("click", closeResult);
   $("result-files").addEventListener("click", playResult);
@@ -1780,12 +1730,11 @@ async function init() {
       closeAddMenu();
       closeScreenSheet();
       closeResult();
-      closeSettings();
     }
     const typing = e.target instanceof HTMLButtonElement || e.target instanceof HTMLInputElement
       || e.target instanceof HTMLSelectElement;
     if (e.code === "Space" && !typing && $("dialog").hidden && $("screen-sheet").hidden
-      && $("result").hidden && $("settings").hidden) {
+      && $("result").hidden) {
       e.preventDefault();
       toggleRecording();
     }

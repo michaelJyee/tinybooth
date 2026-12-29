@@ -9,12 +9,11 @@ mod commands;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
-use tauri::{Emitter, Manager, RunEvent, State, WindowEvent};
+use tauri::{Manager, RunEvent, State, WindowEvent};
 use tinybooth_core::profile::config_dir;
-use tinybooth_core::{DeviceKind, Permission, ProfileStore, SettingsStore, Status, Studio, VideoMode};
+use tinybooth_core::{DeviceKind, Permission, ProfileStore, Status, Studio, VideoMode};
 
-use crate::commands::{CmdResult, DeviceView, ProfilesView, ReportView, SettingsView};
+use crate::commands::{CmdResult, DeviceView, ProfilesView, ReportView};
 
 type SharedStudio = Arc<Studio>;
 /// The lock makes profile edits happen one at a time.
@@ -263,57 +262,6 @@ fn reveal(path: String) -> CmdResult<()> {
     commands::reveal(&PathBuf::from(path))
 }
 
-#[tauri::command]
-async fn settings_state(
-    studio: State<'_, SharedStudio>,
-    profiles: State<'_, SharedProfiles>,
-    settings: State<'_, SettingsStore>,
-) -> CmdResult<SettingsView> {
-    let settings = settings.inner().clone();
-    with_profiles(&studio, &profiles, move |_, p| {
-        commands::settings_state(&settings, p)
-    })
-    .await
-}
-
-#[tauri::command]
-async fn set_folder_names(
-    studio: State<'_, SharedStudio>,
-    profiles: State<'_, SharedProfiles>,
-    settings: State<'_, SettingsStore>,
-    word: String,
-) -> CmdResult<SettingsView> {
-    let settings = settings.inner().clone();
-    with_profiles(&studio, &profiles, move |s, p| {
-        commands::set_folder_names(s, &settings, p, &word)
-    })
-    .await
-}
-
-const SETTINGS_MENU_ID: &str = "settings";
-
-/// The usual menu bar, plus "Settings…" (⌘,) where Mac apps have it: in the
-/// app's own menu, below "About". On other systems, at the top of "File".
-fn menu_bar(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
-    let menu = Menu::default(app)?;
-    let settings = MenuItem::with_id(app, SETTINGS_MENU_ID, "Settings…", true, Some("CmdOrCtrl+,"))?;
-    let line = PredefinedMenuItem::separator(app)?;
-    if let Some(first) = menu.items()?.first().and_then(|item| item.as_submenu()) {
-        let position = if cfg!(target_os = "macos") { 2 } else { 0 };
-        first.insert_items(&[&settings, &line], position)?;
-    }
-    Ok(menu)
-}
-
-/// Bring the window to the front.
-fn show_window(app: &tauri::AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.unminimize();
-        let _ = window.show();
-        let _ = window.set_focus();
-    }
-}
-
 /// If a recording is running when the user quits, finish the files first.
 fn stop_then_exit(app: &tauri::AppHandle) {
     let studio = app.state::<SharedStudio>().inner().clone();
@@ -329,13 +277,11 @@ fn main() {
     let studio: SharedStudio = Arc::new(Studio::new(tinybooth_platform::backend()).with_previews(true));
     // Pretend devices get their own profiles, so trying fake mode never
     // clutters your real ones.
-    let (profile_dir, settings_file) = if tinybooth_platform::fake_requested() {
-        ("profiles-fake", "settings-fake.json")
+    let profile_dir = if tinybooth_platform::fake_requested() {
+        "profiles-fake"
     } else {
-        ("profiles", "settings.json")
+        "profiles"
     };
-    let settings = SettingsStore::new(config_dir().join(settings_file));
-    studio.set_folder_names(settings.load().folder_names);
     let profiles: SharedProfiles = Arc::new(Mutex::new(ProfileStore::new(config_dir().join(profile_dir))));
 
     let app = tauri::Builder::default()
@@ -345,19 +291,15 @@ fn main() {
         // instead. Registered first, so the second copy quits before it
         // opens any device.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            show_window(app);
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
         }))
         .plugin(tauri_plugin_dialog::init())
         .manage(studio)
         .manage(profiles)
-        .manage(settings)
-        .menu(menu_bar)
-        .on_menu_event(|app, event| {
-            if event.id() == SETTINGS_MENU_ID {
-                show_window(app);
-                let _ = app.emit("open-settings", ()); // the window shows them
-            }
-        })
         .invoke_handler(tauri::generate_handler![
             list_devices,
             start_recording,
@@ -376,8 +318,6 @@ fn main() {
             forget_input,
             set_folder,
             delete_take,
-            settings_state,
-            set_folder_names,
             permissions,
             allow_access,
             preview,

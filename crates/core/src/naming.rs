@@ -3,7 +3,7 @@
 //! A recording produces a folder like:
 //!
 //! ```text
-//! recording_1/                  (see `settings` for other names)
+//! recording_1/
 //!   cam0-built-in-camera.mov
 //!   cam1-usb-camera-a.mov
 //!   mic0-built-in-microphone.wav
@@ -51,6 +51,33 @@ pub fn track_file_name(device: &DeviceInfo) -> String {
         slug(device.display_name()),
         device.kind.file_extension()
     )
+}
+
+const DIR_WORD: &str = "recording";
+
+/// The name of the next session folder in `root`: `recording_1`,
+/// `recording_2`, … Numbers go up from the highest one there, so a deleted
+/// take leaves a gap instead of a later recording appearing among the
+/// earlier ones.
+pub fn next_session_dir_name(root: &Path) -> String {
+    let highest = std::fs::read_dir(root)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| session_number(entry.file_name().to_str()?))
+        .max()
+        .unwrap_or(0);
+    format!("{DIR_WORD}_{}", highest.saturating_add(1))
+}
+
+/// `recording_12` → 12 (`Recording_12` too: most Mac disks don't tell upper
+/// and lower case apart).
+fn session_number(folder: &str) -> Option<u32> {
+    let (word, number) = folder.rsplit_once('_')?;
+    let digits = !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit());
+    (digits && word.eq_ignore_ascii_case(DIR_WORD))
+        .then(|| number.parse().ok())
+        .flatten()
 }
 
 /// Create `root/name`, or `root/name-2`, `root/name-3`, ... if it already
@@ -123,6 +150,25 @@ mod tests {
 
         let mic = DeviceInfo::new("id", DeviceKind::Microphone, "Rode NT-USB");
         assert_eq!(track_file_name(&mic), "mic0-rode-nt-usb.wav");
+    }
+
+    #[test]
+    fn session_folders_count_up_from_the_highest() {
+        let root = tempfile::tempdir().unwrap();
+        assert_eq!(next_session_dir_name(&root.path().join("missing")), "recording_1");
+        assert_eq!(next_session_dir_name(root.path()), "recording_1");
+        for dir in [
+            "recording_1",
+            "Recording_9",
+            "recording_10",
+            "take_40",
+            "recording_x",
+            "recording_",
+            "2026-12-28_14-30-05",
+        ] {
+            std::fs::create_dir(root.path().join(dir)).unwrap();
+        }
+        assert_eq!(next_session_dir_name(root.path()), "recording_11");
     }
 
     #[test]
