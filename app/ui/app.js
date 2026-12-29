@@ -431,7 +431,8 @@ function checkDevicesNow() {
   const inTheWay = document.hidden
     || document.querySelector(".name-edit")
     || !$("add-menu").hidden || !$("profile-menu").hidden
-    || !$("dialog").hidden || !$("screen-sheet").hidden || !$("result").hidden;
+    || !$("dialog").hidden || !$("screen-sheet").hidden || !$("result").hidden
+    || !$("settings").hidden;
   if (!inTheWay) refreshDevices();
 }
 
@@ -521,7 +522,7 @@ function deviceRow(d) {
 }
 
 // Where a switched-on input's file goes. Each recording gets a new folder
-// named by its date and time, shown as "…" here.
+// (take_1, take_2, …: see Settings), shown as "…" here.
 function savePath(d) {
   const file = inputFor(d)?.file;
   if (!file || !state.profile) return "";
@@ -537,7 +538,7 @@ function savePathHtml(d) {
   const path = savePath(d);
   if (!path) return "";
   return `<div class="save-path"
-       title="Each recording gets its own folder, named by date and time.">${pathHtml(path)}</div>`;
+       title="Each recording gets its own folder. Choose how they are named in Settings (menu bar).">${pathHtml(path)}</div>`;
 }
 
 // Inputs macOS hasn't given access to yet: a button to ask (or to open the
@@ -1671,6 +1672,58 @@ async function revealLast() {
   }
 }
 
+// --------------------------------------------------------------- settings --
+// Opened from the menu bar (see `menu_bar` in main.rs).
+
+const FOLDER_WORDS = ["take", "session"]; // the ready-made choices
+
+let settingsFocus = null; // what had the focus before
+
+function showSettings({ folder_names: names, next_folder: next }) {
+  const choice = !names.numbered ? "date" : FOLDER_WORDS.includes(names.word) ? names.word : "custom";
+  document.querySelector(`[name=folder-names][value=${choice}]`).checked = true;
+  $("settings-word").value = choice === "custom" ? names.word : "";
+  $("settings-next").textContent = next;
+}
+
+async function openSettings() {
+  // One window at a time; a question or a result needs an answer first.
+  if (state.busy || !$("dialog").hidden || !$("result").hidden || !$("settings").hidden) return;
+  closeMenu();
+  closeAddMenu();
+  closeScreenSheet();
+  try {
+    showSettings(await invoke("settings_state"));
+  } catch (e) {
+    return showError(e);
+  }
+  settingsFocus = document.activeElement;
+  $("settings").hidden = false;
+  document.querySelector("[name=folder-names]:checked").focus();
+}
+
+function closeSettings() {
+  if ($("settings").hidden) return;
+  $("settings").hidden = true;
+  settingsFocus?.focus?.();
+}
+
+/// A choice was made, or the custom word typed in: save it.
+async function saveFolderNames() {
+  const choice = document.querySelector("[name=folder-names]:checked").value;
+  const field = $("settings-word");
+  const word = choice === "custom" ? field.value.trim() || field.placeholder : FOLDER_WORDS.includes(choice) ? choice : "";
+  await queue(async () => {
+    try {
+      const view = await invoke("set_folder_names", { numbered: choice !== "date", word });
+      $("settings-next").textContent = view.next_folder; // the choice itself stays as clicked
+    } catch (e) {
+      closeSettings(); // the error banner is behind it
+      showError(e);
+    }
+  });
+}
+
 // ------------------------------------------------------------------ setup --
 
 async function init() {
@@ -1711,6 +1764,18 @@ async function init() {
     if (!$("add-menu").hidden && !e.target.closest("#add-menu")) closeAddMenu();
   });
   $("banner-close").addEventListener("click", hideError);
+  tauri.event?.listen("open-settings", openSettings);
+  $("settings-close").addEventListener("click", closeSettings);
+  $("settings-done").addEventListener("click", closeSettings);
+  $("settings-names").addEventListener("change", (e) => {
+    if (e.target.value === "custom") $("settings-word").focus();
+    saveFolderNames();
+  });
+  // Typing your own word also picks that choice.
+  $("settings-word").addEventListener("input", () => {
+    document.querySelector("[name=folder-names][value=custom]").checked = true;
+    saveFolderNames();
+  });
   $("result-close").addEventListener("click", closeResult);
   $("result-done").addEventListener("click", closeResult);
   $("result-files").addEventListener("click", playResult);
@@ -1730,11 +1795,12 @@ async function init() {
       closeAddMenu();
       closeScreenSheet();
       closeResult();
+      closeSettings();
     }
     const typing = e.target instanceof HTMLButtonElement || e.target instanceof HTMLInputElement
       || e.target instanceof HTMLSelectElement;
     if (e.code === "Space" && !typing && $("dialog").hidden && $("screen-sheet").hidden
-      && $("result").hidden) {
+      && $("result").hidden && $("settings").hidden) {
       e.preventDefault();
       toggleRecording();
     }

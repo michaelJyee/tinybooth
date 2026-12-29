@@ -10,6 +10,7 @@
 //   #delete                         record, stop, then press "Delete take"
 //   #add                            open the "Add Camera" menu
 //   #noperm                         macOS hasn't allowed screen recording
+//   #settings                       open Settings (#settings=episode types a word)
 //   #menu                           open the profile menu after loading
 //   #record                         start recording right after loading
 //   #fast=20                        recordings run 20 times as fast (to fill the tracks)
@@ -142,6 +143,12 @@
     };
   }
 
+  let folderNames = { numbered: true, word: "take" };
+  const settingsView = () => ({
+    folder_names: folderNames,
+    next_folder: folderNames.numbered ? `${folderNames.word}_1` : "2026-12-28_14-30-05",
+  });
+
   const commands = {
     list_devices: () => devices,
     select_devices: async ({ ids }) => {
@@ -254,12 +261,12 @@
       }
       armed = ids;
       session = { ids, started: Date.now() };
-      return "/Users/you/Movies/Tinybooth/2026-12-28_14-30-05";
+      return "/Users/you/Movies/Tinybooth/take_1";
     },
     status: () => ({
       recording: !!session,
       busy: false,
-      dir: session ? `${profiles[active].folder}/2026-12-28_14-30-05` : null,
+      dir: session ? `${profiles[active].folder}/take_1` : null,
       elapsed_ms: session ? elapsed() : 0,
       tracks: devices.filter((d) => armed.includes(d.id)).map((d) => {
         if (d.kind !== "microphone" && previews) seq[d.id] = (seq[d.id] || 0) + 1;
@@ -274,7 +281,7 @@
     stop_recording: () => {
       const chosen = devices.filter((d) => session.ids.includes(d.id));
       const report = {
-        dir: `${profiles[active].folder}/2026-12-28_14-30-05`,
+        dir: `${profiles[active].folder}/take_1`,
         duration_ms: elapsed(),
         problems: [],
         tracks: chosen.map((d) => ({
@@ -294,6 +301,8 @@
       session = null;
       return report;
     },
+    settings_state: () => settingsView(),
+    set_folder_names: ({ numbered, word }) => { folderNames = { numbered, word: word || "take" }; return settingsView(); },
     reveal: () => null,
     delete_take: () => null,
   };
@@ -304,6 +313,21 @@
         await new Promise((r) => setTimeout(r, 30));
         if (!commands[cmd]) throw `unknown command ${cmd}`;
         return commands[cmd](args || {});
+      },
+    },
+    event: {
+      // #settings: as if "Settings…" was picked in the menu bar; #settings=episode
+      // also types that word.
+      listen: async (name, handler) => {
+        if (name !== "open-settings" || !opts.has("settings")) return;
+        setTimeout(() => {
+          handler();
+          if (opts.get("settings")) setTimeout(() => {
+            const field = document.getElementById("settings-word");
+            field.value = opts.get("settings");
+            field.dispatchEvent(new Event("input", { bubbles: true }));
+          }, 300);
+        }, 500);
       },
     },
     dialog: { open: async () => "/Users/you/Desktop/Podcast" },

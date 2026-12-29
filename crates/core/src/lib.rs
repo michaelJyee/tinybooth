@@ -20,6 +20,7 @@
 //! | [`health`]    | Green/yellow/red: is each input delivering data on time?         |
 //! | [`preview`]   | Small JPEG previews of cameras.                                   |
 //! | [`profile`]   | Saved setups: which inputs, their names, the output folder.      |
+//! | [`settings`]  | App-wide settings: how recording folders are named.              |
 //! | [`studio`]    | A thread-safe "recording desk" used by the CLI and the app.      |
 //! | [`fake`]      | An in-memory backend used by tests and `TINYBOOTH_FAKE=1`.        |
 //!
@@ -38,6 +39,7 @@ pub mod preview;
 pub mod profile;
 pub mod selection;
 pub mod session;
+pub mod settings;
 pub mod studio;
 
 pub use backend::{Backend, CompositeBackend, Permission, RecordContext, Source, TrackStats};
@@ -50,6 +52,7 @@ pub use preview::{Preview, PreviewSlot};
 pub use profile::{Profile, ProfileStore};
 pub use selection::Selector;
 pub use session::{ActiveSession, SessionReport};
+pub use settings::{FolderNames, Settings, SettingsStore};
 pub use studio::{Status, Studio, TrackStatus};
 
 /// The version of Tinybooth, recorded in every `session.json`.

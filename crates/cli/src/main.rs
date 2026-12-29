@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use clap::Parser;
 use tinybooth_cli::{Cli, Output, run};
-use tinybooth_core::Studio;
+use tinybooth_core::{SettingsStore, Studio};
 
 /// Sets the flag when dropped (i.e. when the worker thread ends, however it ends).
 struct SetOnDrop(Arc<AtomicBool>);
@@ -40,6 +40,7 @@ fn main() -> ExitCode {
             // Signals the main thread even if `run` panics.
             let _guard = SetOnDrop(done);
             let studio = Studio::new(tinybooth_platform::backend());
+            studio.set_folder_names(SettingsStore::open_default().load().folder_names);
             let mut stdout = std::io::stdout();
             let mut out = Output::terminal(&mut stdout);
             run(

@@ -115,6 +115,39 @@
     </div>
   </div>
 
+  <!-- Settings: opened from the menu bar (Tinybooth > Settings…, ⌘,). Every
+       change is saved straight away. -->
+  <div class="sheet-backdrop" id="settings" hidden>
+    <div class="sheet settings" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <div class="sheet-head">
+        <div class="sheet-title-row">
+          <h2 id="settings-title">Settings</h2>
+          <button class="sheet-close" id="settings-close" aria-label="Close">
+            <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7" /></svg>
+          </button>
+        </div>
+      </div>
+      <fieldset class="settings-body" id="settings-names">
+        <legend>Recording folders</legend>
+        <p>Each recording gets its own folder, named:</p>
+        <label class="choice"><input type="radio" name="folder-names" value="take">
+          <span>Take</span><span class="choice-example">take_1, take_2, take_3</span></label>
+        <label class="choice"><input type="radio" name="folder-names" value="session">
+          <span>Session</span><span class="choice-example">session_1, session_2, session_3</span></label>
+        <label class="choice"><input type="radio" name="folder-names" value="custom">
+          <span>Your own word</span>
+          <input type="text" id="settings-word" maxlength="40" placeholder="episode" aria-label="Your own word"
+                 autocomplete="off" spellcheck="false"></label>
+        <label class="choice"><input type="radio" name="folder-names" value="date">
+          <span>Date and time</span><span class="choice-example">2026-12-28_14-30-05</span></label>
+      </fieldset>
+      <div class="sheet-foot">
+        <span class="sheet-picked" aria-live="polite">Next recording: <strong id="settings-next"></strong></span>
+        <button class="sheet-add" id="settings-done">Done</button>
+      </div>
+    </div>
+  </div>
+
   <!-- A small dialog for typing a name or confirming (the web view has no prompt()). -->
   <div class="backdrop" id="dialog" hidden>
     <form class="dialog" id="dialog-form" method="dialog">

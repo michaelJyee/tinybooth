@@ -9,7 +9,9 @@ use base64::Engine;
 use serde::Serialize;
 use tinybooth_core::manifest::TrackEntry;
 use tinybooth_core::naming::track_file_name;
-use tinybooth_core::{DeviceInfo, DeviceKind, Permission, Profile, ProfileStore, Studio, VideoMode};
+use tinybooth_core::{
+    DeviceInfo, DeviceKind, FolderNames, Permission, Profile, ProfileStore, SettingsStore, Studio, VideoMode,
+};
 
 /// A device as the UI sees it.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -346,6 +348,42 @@ pub fn start_recording(studio: &Studio, store: &ProfileStore) -> CmdResult<Strin
     Ok(dir.display().to_string())
 }
 
+/// The settings window's contents.
+#[derive(Clone, Debug, Serialize)]
+pub struct SettingsView {
+    pub folder_names: FolderNames,
+    /// What the next recording's folder will be called.
+    pub next_folder: String,
+}
+
+pub fn settings_state(settings: &SettingsStore, store: &ProfileStore) -> CmdResult<SettingsView> {
+    let folder_names = settings.load().folder_names;
+    let root = store.active().map_err(err)?.output_root();
+    Ok(SettingsView {
+        next_folder: folder_names.next_now(&root),
+        folder_names,
+    })
+}
+
+/// Name the folders of the next recordings `word_1`, `word_2`, … or, if not
+/// `numbered`, by date and time.
+pub fn set_folder_names(
+    studio: &Studio,
+    settings: &SettingsStore,
+    store: &ProfileStore,
+    numbered: bool,
+    word: &str,
+) -> CmdResult<SettingsView> {
+    let mut all = settings.load();
+    all.folder_names = FolderNames {
+        numbered,
+        ..FolderNames::numbered(word)
+    };
+    settings.save(&all).map_err(err)?;
+    studio.set_folder_names(all.folder_names);
+    settings_state(settings, store)
+}
+
 pub fn stop_recording(studio: &Studio) -> CmdResult<ReportView> {
     let report = studio.stop().map_err(err)?;
     Ok(ReportView {
@@ -526,6 +564,33 @@ mod tests {
         let json = serde_json::to_value(&report).unwrap();
         assert_eq!(json["tracks"][0]["size_bytes"], size);
         assert_eq!(json["tracks"][0]["file"], "cam1-guest.mov");
+    }
+
+    #[test]
+    fn folder_names_can_be_chosen_and_are_remembered() {
+        let studio = studio();
+        let (dir, store) = store();
+        let settings = SettingsStore::new(dir.path().join("settings/settings.json"));
+        let out = tempfile::tempdir().unwrap();
+        set_folder(&studio, &store, out.path().to_str().unwrap()).unwrap();
+        set_input(&studio, &store, "fake-mic-0", Some(true), None).unwrap();
+        let record = || {
+            let path = std::path::PathBuf::from(start_recording(&studio, &store).unwrap());
+            stop_recording(&studio).unwrap();
+            path.file_name().unwrap().to_str().unwrap().to_string()
+        };
+
+        assert_eq!(settings_state(&settings, &store).unwrap().next_folder, "take_1");
+        assert_eq!([record(), record()], ["take_1", "take_2"]);
+
+        let view = set_folder_names(&studio, &settings, &store, true, "session").unwrap();
+        assert_eq!(view.next_folder, "session_1");
+        assert_eq!(record(), "session_1");
+        assert_eq!(settings.load().folder_names, FolderNames::numbered("session"));
+
+        set_folder_names(&studio, &settings, &store, false, "session").unwrap();
+        assert!(record().starts_with("20"), "date and time");
+        assert_eq!(settings.load().folder_names.word, "session", "the word is kept");
     }
 
     #[test]

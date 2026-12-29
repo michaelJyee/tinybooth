@@ -256,7 +256,8 @@ they only run with `cargo test -- --ignored`.
 | [`backend.rs`](../crates/core/src/backend.rs) | The `Backend` and `Source` traits, `Permission`, `TrackStats`, and `CompositeBackend`, which merges several backends into one. |
 | [`clock.rs`](../crates/core/src/clock.rs) | The `Clock` trait, the real `MonotonicClock`, and `ManualClock` for tests. |
 | [`selection.rs`](../crates/core/src/selection.rs) | Parses `cam:0`, `mic:shure`, `screen` into `Selector`s and resolves them to devices. |
-| [`naming.rs`](../crates/core/src/naming.rs) | Folder names (`2026-12-28_14-30-05`), file names (`cam1-logitech-c920.mov`), unique folder creation. |
+| [`settings.rs`](../crates/core/src/settings.rs) | App-wide settings (`settings.json`): how recording folders are named (`take_1`, `session_1`, by date). |
+| [`naming.rs`](../crates/core/src/naming.rs) | Date folder names (`2026-12-28_14-30-05`), file names (`cam1-logitech-c920.mov`), unique folder creation. |
 | [`session.rs`](../crates/core/src/session.rs) | **The most important file.** Opens devices, starts and stops all of them recording together; cleans up on failure; counts dropouts; writes the manifest. |
 | [`manifest.rs`](../crates/core/src/manifest.rs) | `session.json`: its fields, reading and writing (atomically). |
 | [`studio.rs`](../crates/core/src/studio.rs) | `Studio`: a thread-safe wrapper holding the backend, the switched-on ("armed") devices and at most one running session; checks permissions; reports `Status` (level, health, preview number per device) for the UI. |

@@ -3,7 +3,7 @@
 //! A recording produces a folder like:
 //!
 //! ```text
-//! 2026-12-28_14-30-05/
+//! take_1/                       (see `settings` for other names)
 //!   cam0-built-in-camera.mov
 //!   cam1-usb-camera-a.mov
 //!   mic0-built-in-microphone.wav

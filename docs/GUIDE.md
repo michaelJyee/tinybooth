@@ -115,6 +115,17 @@ Profiles are small JSON files in
 `~/Library/Application Support/Tinybooth/profiles/`, shared with the
 command line. You can back them up or copy them to another Mac.
 
+### Settings
+
+Open **Tinybooth → Settings…** in the menu bar (or press **⌘,**) to choose how
+each recording's folder is named: `take_1`, `take_2`, …; `session_1`, …; a
+word of your own (`episode_1`); or the date and time (`2026-12-28_14-30-05`).
+Numbers count up from the highest one already in the folder you save to. The
+date and time of every recording is in its `session.json` either way.
+
+The choice applies to every profile and to the command line. It's kept in
+`~/Library/Application Support/Tinybooth/settings.json`.
+
 ### The health light
 
 | Light | Means | What to do |
@@ -212,7 +223,7 @@ meter for each microphone. Press
   ✓ cam0-insta360-link-2.mov     1920x1080 · H.264        starts +412 ms
   ✓ mic0-shure-mv7.wav           48 kHz · 1 ch · 2537.1 s starts +21 ms
   …
-Saved to ~/Movies/Tinybooth/2026-12-28_14-30-05
+Saved to ~/Movies/Tinybooth/take_1
 ```
 
 Sources can be written as `cam:0` or `cam0`, `cam` / `cam:all` for every

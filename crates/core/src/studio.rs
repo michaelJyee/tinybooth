@@ -29,6 +29,7 @@ use crate::preview::Preview;
 use crate::profile::home_dir;
 use crate::selection::{self, Selector};
 use crate::session::{self, ActiveSession, Opened, SessionReport};
+use crate::settings::FolderNames;
 
 /// Snapshot of what's happening, for status displays.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -83,6 +84,7 @@ pub struct Studio {
     backend: Box<dyn Backend>,
     clock: SharedClock,
     previews: AtomicBool,
+    folder_names: Mutex<FolderNames>,
     state: Mutex<State>,
 }
 
@@ -97,6 +99,7 @@ impl Studio {
             backend,
             clock,
             previews: AtomicBool::new(false),
+            folder_names: Mutex::default(),
             state: Mutex::new(State::default()),
         }
     }
@@ -105,6 +108,18 @@ impl Studio {
     pub fn with_previews(self, on: bool) -> Self {
         self.previews.store(on, Ordering::Relaxed);
         self
+    }
+
+    /// How the folders of the next recordings are named (see [`crate::settings`]).
+    pub fn set_folder_names(&self, names: FolderNames) {
+        *self.folder_names.lock().unwrap_or_else(|p| p.into_inner()) = names;
+    }
+
+    fn folder_names(&self) -> FolderNames {
+        self.folder_names
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
     }
 
     pub fn backend(&self) -> &dyn Backend {
@@ -252,7 +267,7 @@ impl Studio {
             return Err(problem);
         }
         let sources = std::mem::take(&mut state.armed);
-        match session::begin(sources, root, self.clock.clone()) {
+        match session::begin(sources, root, &self.folder_names(), self.clock.clone()) {
             Ok(mut session) => {
                 session.set_profile(profile);
                 let dir = session.dir().to_path_buf();
