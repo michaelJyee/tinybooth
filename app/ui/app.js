@@ -733,7 +733,7 @@ function addButton(kind, label) {
 /// What a switched-off row says under its name.
 function offDetail(d) {
   if (d.window) return "Application window";
-  if (d.app) return "Application, all windows";
+  if (d.app) return "Application, front window";
   return d.detail || "";
 }
 
@@ -988,7 +988,7 @@ const sheet = {
   query: "",
   // Picked card ids (displays and apps), in the order picked.
   picked: [],
-  // app card id -> the input to add: the app's (all windows) or one window's.
+  // app card id -> the input to add: the app's (its front window) or one window's.
   windowOf: {},
   // id -> data URL of a still picture (null: none could be made).
   thumbs: {},
@@ -1058,7 +1058,7 @@ function sheetCard(d) {
   const windows = windowsOf(d);
   const choose = checked && windows.length > 1
     ? `<select class="sheet-window" data-window-of="${escapeHtml(d.id)}" aria-label="Which ${escapeHtml(d.name)} window to record">
-         <option value="${escapeHtml(d.id)}">All windows</option>
+         <option value="${escapeHtml(d.id)}">Whichever is in front</option>
          ${windows.map((w) => `<option value="${escapeHtml(w.id)}" ${sheet.windowOf[d.id] === w.id ? "selected" : ""} ${isAdded(w.id) ? "disabled" : ""}>${escapeHtml(w.window)}</option>`).join("")}
        </select>`
     : "";

@@ -60,7 +60,7 @@ EXAMPLES:
         #[arg(short, long, value_name = "NAME")]
         profile: Option<String>,
 
-        /// Folder to save into (a new timestamped folder is created inside).
+        /// Folder to save into (a new numbered folder is created inside).
         /// Overrides the profile's folder.
         #[arg(short, long, value_name = "DIR")]
         output: Option<PathBuf>,

@@ -8,10 +8,16 @@
 //! A screen input records one of three things, told apart by its id:
 //!
 //! * a whole **display** (`"69733378"`, the CoreGraphics display id);
-//! * every window of an **application** (`"app:com.apple.Safari"`), on the
-//!   display where its biggest window is, with everything else left black;
+//! * an **application** (`"app:com.apple.Safari"`): the window of it that's
+//!   in front, switching when another one is brought to the front;
 //! * one **window** (`"win:com.apple.Safari:1234"`, the window number). If
 //!   it's resized while recording, macOS scales it to fit the frame.
+//!
+//! Applications are recorded window by window rather than as a display with
+//! only that application on it, because that leaves the rest of the picture
+//! black. Cropping the display doesn't help: changing a stream's
+//! configuration to follow a moved window makes `SCRecordingOutput` silently
+//! stop writing (macOS 27). Changing its content filter is fine.
 //!
 //! Listing displays uses CoreGraphics, which needs no permission, so
 //! `tinybooth devices` always shows your screens. Applications and windows
@@ -37,16 +43,17 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, ProtocolObject};
 use objc2::{AnyThread, DefinedClass, define_class, msg_send};
 use objc2_av_foundation::{AVFileTypeQuickTimeMovie, AVVideoCodecTypeH264};
-use objc2_core_foundation::CGRect;
+use objc2_core_foundation::{CFArray, CFDictionary, CFNumber, CFRetained, CFString, CFType, CGRect};
 use objc2_core_graphics::{
     CGDirectDisplayID, CGDisplayCopyDisplayMode, CGDisplayIsBuiltin, CGDisplayMode, CGGetActiveDisplayList,
-    CGMainDisplayID, CGWindowID,
+    CGMainDisplayID, CGRectMakeWithDictionaryRepresentation, CGWindowID, CGWindowListCopyWindowInfo,
+    CGWindowListOption, kCGWindowAlpha, kCGWindowBounds, kCGWindowLayer, kCGWindowNumber, kCGWindowOwnerPID,
 };
 use objc2_core_media::{CMSampleBuffer, CMTime};
 use objc2_foundation::{NSArray, NSError, NSObject, NSObjectProtocol, NSString, NSURL};
 use objc2_screen_capture_kit::{
     SCContentFilter, SCDisplay, SCRecordingOutput, SCRecordingOutputConfiguration, SCRecordingOutputDelegate,
-    SCRunningApplication, SCScreenshotManager, SCShareableContent, SCStream, SCStreamConfiguration, SCWindow,
+    SCScreenshotManager, SCShareableContent, SCStream, SCStreamConfiguration,
 };
 use tinybooth_core::{
     DeviceInfo, DeviceKind, Error, HealthMeter, PreviewSlot, RecordContext, Result, SharedClock, Source,
@@ -136,14 +143,14 @@ pub fn open(device: &DeviceInfo, ctx: &RecordContext) -> Result<Box<dyn Source>>
     let source = actor::spawn(device, health, preview, move || {
         // Fails early (when switched on) if permission is missing or the
         // display, app or window is gone, rather than when recording starts.
-        let (filter, size) = capture_filter(&target).map_err(|e| Error::device(&device_for_thread, e))?;
+        let area = capture_area(&target).map_err(|e| Error::device(&device_for_thread, e))?;
         Ok(ScreenCapture {
             device: device_for_thread,
             target,
             clock,
             health: meter,
             take: None,
-            preview: ScreenPreview::new(filter, size, slot),
+            preview: ScreenPreview::new(area, slot),
         })
     })?;
     Ok(Box::new(source))
@@ -154,7 +161,7 @@ pub fn open(device: &DeviceInfo, ctx: &RecordContext) -> Result<Box<dyn Source>>
 enum Target {
     /// A whole display.
     Display(CGDirectDisplayID),
-    /// Every window of an application, by bundle id.
+    /// The front window of an application, by bundle id.
     App(String),
     /// One window, by window number.
     Window(CGWindowID),
@@ -254,7 +261,7 @@ fn listed_windows(content: &SCShareableContent) -> Vec<ListedWindow> {
 }
 
 /// Open applications and their windows, as inputs: per application, one
-/// for all its windows, then one per titled window. Alphabetical by
+/// for whichever of its windows is in front, then one per titled window. Alphabetical by
 /// application. Empty without the Screen Recording permission.
 pub fn list_apps() -> Vec<DeviceInfo> {
     if permissions::check(DeviceKind::Screen) != tinybooth_core::Permission::Granted {
@@ -375,96 +382,160 @@ fn display_by_id(content: &SCShareableContent, display_id: CGDirectDisplayID) ->
     unsafe { content.displays().iter().find(|d| d.displayID() == display_id) }
 }
 
-/// The display holding the middle of `frame` (global points), else the first.
-fn display_under(content: &SCShareableContent, frame: CGRect) -> Option<Retained<SCDisplay>> {
-    let (x, y) = (
-        frame.origin.x + frame.size.width / 2.0,
-        frame.origin.y + frame.size.height / 2.0,
-    );
-    // SAFETY: simple property reads.
-    let displays = unsafe { content.displays() };
-    displays
-        .iter()
-        .find(|d| {
-            // SAFETY: simple property read.
-            let f = unsafe { d.frame() };
-            x >= f.origin.x
-                && x < f.origin.x + f.size.width
-                && y >= f.origin.y
-                && y < f.origin.y + f.size.height
-        })
-        .or_else(|| displays.iter().next())
+/// The window of an application being captured.
+struct AppWindow {
+    pid: i32,
+    id: CGWindowID,
 }
 
-/// The capture filter for `target` and the size (pixels) to record it at.
-fn capture_filter(
-    target: &Target,
-) -> std::result::Result<(Retained<SCContentFilter>, (usize, usize)), String> {
+impl AppWindow {
+    /// The window to capture instead, if another one is in front now. With no
+    /// windows left (all minimized, say) nothing changes until there is one.
+    fn replacement(&self) -> Option<CGWindowID> {
+        front_window(&app_windows(self.pid)).filter(|id| *id != self.id)
+    }
+}
+
+/// The front window among `windows` (front to back). Ones much smaller than
+/// the biggest are passed over: a small dialog shouldn't replace the window
+/// it belongs to.
+fn front_window(windows: &[(CGWindowID, CGRect)]) -> Option<CGWindowID> {
+    let area = |frame: &CGRect| frame.size.width * frame.size.height;
+    let biggest = windows.iter().map(|(_, frame)| area(frame)).fold(0.0, f64::max);
+    windows
+        .iter()
+        .find(|(_, frame)| area(frame) >= biggest / 4.0)
+        .map(|(id, _)| *id)
+}
+
+/// A process's normal, visible windows, front to back. Asks the window
+/// server directly: quick enough to do several times a second.
+fn app_windows(pid: i32) -> Vec<(CGWindowID, CGRect)> {
+    let options = CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements;
+    let Some(list) = CGWindowListCopyWindowInfo(options, 0) else {
+        return Vec::new();
+    };
+    // SAFETY: documented to be an array of dictionaries with string keys.
+    let list: CFRetained<CFArray<CFDictionary<CFString, CFType>>> =
+        unsafe { CFRetained::cast_unchecked(list) };
+    let number = |window: &CFDictionary<CFString, CFType>, key: &CFString| {
+        window.get(key)?.downcast_ref::<CFNumber>()?.as_f64()
+    };
+    // SAFETY: the keys are constants of the CoreGraphics framework.
+    let (owner, layer, alpha, bounds, id) = unsafe {
+        (
+            kCGWindowOwnerPID,
+            kCGWindowLayer,
+            kCGWindowAlpha,
+            kCGWindowBounds,
+            kCGWindowNumber,
+        )
+    };
+    list.iter()
+        .filter_map(|window| {
+            let ours = number(&window, owner)? == f64::from(pid)
+                && number(&window, layer)? == 0.0
+                && number(&window, alpha).unwrap_or(1.0) > 0.0;
+            if !ours {
+                return None;
+            }
+            let bounds = window.get(bounds)?;
+            let mut frame = CGRect::default();
+            // SAFETY: `frame` is valid for the call; the bounds are a
+            // dictionary made for this function.
+            unsafe {
+                CGRectMakeWithDictionaryRepresentation(bounds.downcast_ref::<CFDictionary>(), &mut frame)
+            }
+            .then_some((number(&window, id)? as CGWindowID, frame))
+        })
+        .collect()
+}
+
+/// What to capture for a [`Target`].
+struct CaptureArea {
+    filter: Retained<SCContentFilter>,
+    /// The size (pixels) to record it at.
+    size: (usize, usize),
+    /// Only for applications: which of its windows this is.
+    app: Option<AppWindow>,
+}
+
+impl CaptureArea {
+    fn window(content: &SCShareableContent, id: CGWindowID) -> std::result::Result<Self, String> {
+        // SAFETY: standard ScreenCaptureKit setup with objects it handed us.
+        unsafe {
+            let window = content
+                .windows()
+                .iter()
+                .find(|w| w.windowID() == id)
+                .ok_or("window not found (closed?)")?;
+            let filter = SCContentFilter::initWithDesktopIndependentWindow(SCContentFilter::alloc(), &window);
+            let scale = f64::from(filter.pointPixelScale()).max(1.0);
+            let frame = window.frame();
+            let size = (
+                (frame.size.width * scale).round() as usize,
+                (frame.size.height * scale).round() as usize,
+            );
+            Ok(CaptureArea {
+                filter,
+                size: fit_within(size, MAX_SIZE),
+                app: None,
+            })
+        }
+    }
+
+    /// If another window of the application is in front now, make that the
+    /// one to capture and return true. The size stays: a video's can't change
+    /// while recording, so the window is scaled to fit it.
+    fn follow_front_window(&mut self) -> bool {
+        let Some(app) = &mut self.app else { return false };
+        let Some(id) = app.replacement() else { return false };
+        // If it's gone again already, the next look finds another.
+        let Ok(area) = shareable().and_then(|content| CaptureArea::window(&content, id)) else {
+            return false;
+        };
+        app.id = id;
+        self.filter = area.filter;
+        true
+    }
+}
+
+fn capture_area(target: &Target) -> std::result::Result<CaptureArea, String> {
     let content = shareable()?;
-    // SAFETY: standard ScreenCaptureKit setup with objects it handed us.
-    unsafe {
-        match target {
-            Target::Display(id) => {
-                let display = display_by_id(&content, *id).ok_or("display not found (unplugged?)")?;
-                let filter = SCContentFilter::initWithDisplay_excludingWindows(
+    match target {
+        Target::Display(id) => {
+            let display = display_by_id(&content, *id).ok_or("display not found (unplugged?)")?;
+            // SAFETY: standard ScreenCaptureKit setup with objects it handed us.
+            let filter = unsafe {
+                SCContentFilter::initWithDisplay_excludingWindows(
                     SCContentFilter::alloc(),
                     &display,
                     &NSArray::new(),
-                );
-                Ok((
-                    filter,
-                    fit_within(pixel_size(*id).unwrap_or((1920, 1080)), MAX_SIZE),
-                ))
-            }
-            Target::App(bundle) => {
-                let app: Retained<SCRunningApplication> = content
+                )
+            };
+            Ok(CaptureArea {
+                filter,
+                size: fit_within(pixel_size(*id).unwrap_or((1920, 1080)), MAX_SIZE),
+                app: None,
+            })
+        }
+        Target::App(bundle) => {
+            // SAFETY: simple property reads.
+            let pid = unsafe {
+                content
                     .applications()
                     .iter()
                     .find(|a| a.bundleIdentifier().to_string() == *bundle)
-                    .ok_or("application not open")?;
-                // Record on the display showing most of it: its biggest window's.
-                let biggest = content
-                    .windows()
-                    .iter()
-                    .filter(|w| w.windowLayer() == 0)
-                    .filter(|w| {
-                        w.owningApplication()
-                            .is_some_and(|a| a.bundleIdentifier().to_string() == *bundle)
-                    })
-                    .max_by(|a, b| {
-                        let area = |w: &SCWindow| w.frame().size.width * w.frame().size.height;
-                        area(a).total_cmp(&area(b))
-                    })
-                    .ok_or("application has no open windows")?;
-                let display = display_under(&content, biggest.frame()).ok_or("no display found")?;
-                let filter = SCContentFilter::initWithDisplay_includingApplications_exceptingWindows(
-                    SCContentFilter::alloc(),
-                    &display,
-                    &NSArray::from_retained_slice(&[app]),
-                    &NSArray::new(),
-                );
-                Ok((
-                    filter,
-                    fit_within(pixel_size(display.displayID()).unwrap_or((1920, 1080)), MAX_SIZE),
-                ))
-            }
-            Target::Window(id) => {
-                let window = content
-                    .windows()
-                    .iter()
-                    .find(|w| w.windowID() == *id)
-                    .ok_or("window not found (closed?)")?;
-                let filter =
-                    SCContentFilter::initWithDesktopIndependentWindow(SCContentFilter::alloc(), &window);
-                let scale = f64::from(filter.pointPixelScale()).max(1.0);
-                let frame = window.frame();
-                let size = (
-                    (frame.size.width * scale).round() as usize,
-                    (frame.size.height * scale).round() as usize,
-                );
-                Ok((filter, fit_within(size, MAX_SIZE)))
-            }
+                    .ok_or("application not open")?
+                    .processID()
+            };
+            let id = front_window(&app_windows(pid)).ok_or("application has no open windows")?;
+            Ok(CaptureArea {
+                app: Some(AppWindow { pid, id }),
+                ..CaptureArea::window(&content, id)?
+            })
         }
+        Target::Window(id) => CaptureArea::window(&content, *id),
     }
 }
 
@@ -479,6 +550,9 @@ fn screenshot_config((w, h): (usize, usize), show_cursor: bool) -> Retained<SCSt
         config.setShowsCursor(show_cursor);
         // What the JPEG encoder takes.
         config.setPixelFormat(BGRA);
+        // As in the recording (see `Take::new`).
+        config.setScalesToFit(true);
+        config.setPreservesAspectRatio(true);
         config
     }
 }
@@ -486,8 +560,8 @@ fn screenshot_config((w, h): (usize, usize), show_cursor: bool) -> Retained<SCSt
 /// A small JPEG of a display, application or window, for choosing one.
 pub fn thumbnail(id: &str) -> Option<Vec<u8>> {
     let target = Target::parse(id)?;
-    let (filter, size) = capture_filter(&target).ok()?;
-    let config = screenshot_config(size, false);
+    let area = capture_area(&target).ok()?;
+    let config = screenshot_config(area.size, false);
     let (tx, rx) = mpsc::channel();
     let handler = RcBlock::new(move |sample: *mut CMSampleBuffer, _error: *mut NSError| {
         // SAFETY: ScreenCaptureKit passes a valid (or null) sample buffer.
@@ -499,7 +573,7 @@ pub fn thumbnail(id: &str) -> Option<Vec<u8>> {
     // SAFETY: the block is copied by ScreenCaptureKit.
     unsafe {
         SCScreenshotManager::captureSampleBufferWithFilter_configuration_completionHandler(
-            &filter,
+            &area.filter,
             &config,
             Some(&handler),
         );
@@ -536,7 +610,7 @@ struct ScreenCapture {
 /// Small screenshots of what a screen input records, for its preview.
 struct ScreenPreview {
     slot: PreviewSlot,
-    filter: Retained<SCContentFilter>,
+    area: CaptureArea,
     config: Retained<SCStreamConfiguration>,
     /// A screenshot has been asked for and hasn't arrived yet.
     pending: Arc<AtomicBool>,
@@ -544,11 +618,11 @@ struct ScreenPreview {
 }
 
 impl ScreenPreview {
-    fn new(filter: Retained<SCContentFilter>, size: (usize, usize), slot: PreviewSlot) -> Self {
+    fn new(area: CaptureArea, slot: PreviewSlot) -> Self {
         ScreenPreview {
             slot,
-            filter,
-            config: screenshot_config(size, true),
+            config: screenshot_config(area.size, true),
+            area,
             pending: Arc::new(AtomicBool::new(false)),
             last: None,
         }
@@ -569,6 +643,7 @@ impl ScreenPreview {
             return;
         }
         self.last = Some(Instant::now());
+        self.area.follow_front_window();
         self.pending.store(true, Ordering::Relaxed);
         let slot = self.slot.clone();
         let pending = self.pending.clone();
@@ -585,7 +660,7 @@ impl ScreenPreview {
         // by ScreenCaptureKit and called once.
         unsafe {
             SCScreenshotManager::captureSampleBufferWithFilter_configuration_completionHandler(
-                &self.filter,
+                &self.area.filter,
                 &self.config,
                 Some(&handler),
             );
@@ -596,6 +671,7 @@ impl ScreenPreview {
 /// One screen recording in progress.
 struct Take {
     stream: Retained<SCStream>,
+    area: CaptureArea,
     // Kept alive for the duration of the recording.
     _output: Retained<SCRecordingOutput>,
     _delegate: Retained<ScreenRecordingDelegate>,
@@ -606,7 +682,8 @@ struct Take {
 
 impl Take {
     fn new(device: &DeviceInfo, target: &Target, path: &Path, state: Arc<RecState>) -> Result<Self> {
-        let (filter, (width, height)) = capture_filter(target).map_err(|e| Error::device(device, e))?;
+        let area = capture_area(target).map_err(|e| Error::device(device, e))?;
+        let (width, height) = area.size;
         let path_str = path
             .to_str()
             .ok_or_else(|| Error::device(device, "output path is not valid UTF-8"))?;
@@ -639,14 +716,19 @@ impl Take {
                 &rec_config,
                 ProtocolObject::from_ref(&*delegate),
             );
-            let stream =
-                SCStream::initWithFilter_configuration_delegate(SCStream::alloc(), &filter, &config, None);
+            let stream = SCStream::initWithFilter_configuration_delegate(
+                SCStream::alloc(),
+                &area.filter,
+                &config,
+                None,
+            );
             stream
                 .addRecordingOutput_error(&output)
                 .map_err(|e| Error::device(device, format!("cannot record screen: {}", describe(&e))))?;
 
             Ok(Take {
                 stream,
+                area,
                 _output: output,
                 _delegate: delegate,
                 state,
@@ -701,7 +783,15 @@ impl Capture for ScreenCapture {
 
     fn tick(&mut self) {
         self.preview.tick(self.take.is_some());
-        let Some(take) = &self.take else { return };
+        let Some(take) = &mut self.take else { return };
+        if take.area.follow_front_window() {
+            // SAFETY: stream and filter are owned by this thread. Nobody waits
+            // for the change: if it fails, the picture stays as it was.
+            unsafe {
+                take.stream
+                    .updateContentFilter_completionHandler(&take.area.filter, None);
+            }
+        }
         if let Ok(meta) = std::fs::metadata(&take.path) {
             self.health.set_bytes(meta.len());
         }
@@ -714,6 +804,7 @@ impl Capture for ScreenCapture {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use objc2_core_foundation::CGSize;
 
     #[test]
     fn fit_within_scales_big_displays_to_4k() {
@@ -732,6 +823,26 @@ mod tests {
         assert_eq!(fit_within((7680, 2160), MAX_SIZE), (3840, 1080), "ultrawide");
         assert_eq!(fit_within((1921, 1081), (1920, 1080)).0 % 2, 0, "always even");
         assert_eq!(fit_within((0, 0), MAX_SIZE), MAX_SIZE);
+    }
+
+    #[test]
+    fn apps_show_their_front_window() {
+        let window = |id, w, h| (id, CGRect::new(Default::default(), CGSize::new(w, h)));
+        let (editor, other) = (window(1, 1200.0, 800.0), window(2, 900.0, 700.0));
+        assert_eq!(front_window(&[editor, other]), Some(1));
+        assert_eq!(
+            front_window(&[other, editor]),
+            Some(2),
+            "in front, though smaller"
+        );
+        let dialog = window(3, 400.0, 200.0);
+        assert_eq!(
+            front_window(&[dialog, other, editor]),
+            Some(2),
+            "not a small dialog"
+        );
+        assert_eq!(front_window(&[dialog]), Some(3), "unless it's all there is");
+        assert_eq!(front_window(&[]), None);
     }
 
     #[test]

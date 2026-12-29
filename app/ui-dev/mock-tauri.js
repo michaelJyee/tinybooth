@@ -31,7 +31,7 @@
     ["fake-mic-2", "microphone", 2, "USB Microphone B", "48 kHz · 1 ch"],
     ["fake-screen-0", "screen", 0, "Built-in Display", "3024x1964"],
     ["fake-screen-1", "screen", 1, "External Display", "3840x2160"],
-    // Open applications (all windows) and their windows, like ScreenCaptureKit lists them.
+    // Open applications and their windows, like ScreenCaptureKit lists them.
     ["app:com.apple.Keynote", "screen", 2, "Keynote", "1 window", "Keynote"],
     ["win:com.apple.Keynote:11", "screen", 3, "Keynote \u2014 Episode slides", "1440×900", "Keynote", "Episode slides"],
     ["app:com.apple.Notes", "screen", 4, "Notes", "1 window", "Notes"],

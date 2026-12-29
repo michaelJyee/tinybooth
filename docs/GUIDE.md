@@ -57,9 +57,11 @@ Quit Tinybooth before updating. None of these touch your recordings.
    you add are listed. Each one opens right away:
    cameras and screens show a small preview, microphones a level meter, and
    everything gets a health light (see below). **Add Screen** opens a window
-   where you can pick whole displays or open applications: all of an app's
-   windows, or just one of them (if that window is resized while recording,
-   the video scales it to fit).
+   where you can pick whole displays or open applications: an app's
+   front window (the video switches when you bring another of its windows to
+   the front), or always the same one. Only the window is recorded, even if
+   you move it or something covers it. The video keeps the size it started
+   with, so a window of another size is scaled to fit.
 2. Press the red button (or the space bar).
 3. Press it again to stop. Tinybooth finishes the files and shows the result:
    every file with a picture or its sound, its size, and whether any data was
