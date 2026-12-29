@@ -16,8 +16,6 @@
   --bar: #34507f;
   --mark: #f0a92b;
   --rec: #d42c20;
-  --stop: #17181c;
-  --stop-text: #ffffff;
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
   --radius: 12px;
   color-scheme: light;
@@ -43,8 +41,6 @@
     --bar: #86aaf0;
     --mark: #f0a92b;
     --rec: #d8372a;
-    --stop: #eeeff1;
-    --stop-text: #141518;
     --shadow: none;
     color-scheme: dark;
   }
@@ -66,8 +62,6 @@
   --bar: #86aaf0;
   --mark: #f0a92b;
   --rec: #d8372a;
-  --stop: #eeeff1;
-  --stop-text: #141518;
   --shadow: none;
   color-scheme: dark;
 }
@@ -642,12 +636,14 @@ main {
   background: var(--bg);
 }
 
-/* Red pill: white dot + "Record". While recording: "Stop", see the track sheet. */
+/* Red pill: white dot + "Record". While recording: white square + "Stop". */
 .record {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 10px;
   flex: none;
+  min-width: 122px; /* "Record" and "Stop" are equally wide */
   height: 48px;
   padding: 0 22px 0 18px;
   border-radius: 24px;
@@ -1195,30 +1191,8 @@ body.recording main { padding: 0 20px 16px; }
   }
 }
 
-/* The bottom bar while recording. */
-body.recording .dock {
-  justify-content: space-between;
-  height: 72px;
-  padding: 0 20px;
-  background: var(--surface);
-}
-body.recording .record {
-  height: 44px;
-  padding: 0 22px;
-  border-radius: 8px;
-  background: var(--stop);
-  color: var(--stop-text);
-  font-size: 15px;
-  font-weight: 600;
-  letter-spacing: 0;
-  box-shadow: none;
-}
-body.recording .record-glyph {
-  width: 14px;
-  height: 14px;
-  border-radius: 2px;
-  background: var(--rec);
-}
+/* Stop: the same red button, with a square instead of the dot. */
+body.recording .record-glyph { border-radius: 3px; }
 body.recording .dock-sub { display: flex; gap: 4px; line-height: 18px; white-space: nowrap; }
 .dock-folder {
   min-width: 0;
