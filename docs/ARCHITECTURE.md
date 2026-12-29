@@ -369,6 +369,12 @@ camera's status includes a `preview_seq` number; only when it changes does
 the page fetch the new image with `invoke("preview", { id })`, which returns
 a small JPEG as a `data:` URL.
 
+While recording, the page draws a timeline (the "track sheet" part of
+`app.js`) from those same previews and levels. It keeps a small picture every
+two seconds and a level every quarter second; when a list is full, every other
+entry is dropped and new ones are added half as often, so memory stays small
+however long the take.
+
 ---
 
 ### Profiles

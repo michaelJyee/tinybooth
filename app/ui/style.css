@@ -10,6 +10,14 @@
   --ok: #2fa84f;
   --warn: #e0a100;
   --meter-off: #e4e4e8;
+  /* The track sheet (while recording) */
+  --clip: #34507f;
+  --audio: #e3e8f1;
+  --bar: #34507f;
+  --mark: #f0a92b;
+  --rec: #d42c20;
+  --stop: #17181c;
+  --stop-text: #ffffff;
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
   --radius: 12px;
   color-scheme: light;
@@ -30,6 +38,13 @@
     --ok: #32d74b;
     --warn: #ffd60a;
     --meter-off: #34343a;
+    --clip: #33538f;
+    --audio: #232c3d;
+    --bar: #86aaf0;
+    --mark: #f0a92b;
+    --rec: #d8372a;
+    --stop: #eeeff1;
+    --stop-text: #141518;
     --shadow: none;
     color-scheme: dark;
   }
@@ -46,6 +61,13 @@
   --ok: #32d74b;
   --warn: #ffd60a;
   --meter-off: #34343a;
+  --clip: #33538f;
+  --audio: #232c3d;
+  --bar: #86aaf0;
+  --mark: #f0a92b;
+  --rec: #d8372a;
+  --stop: #eeeff1;
+  --stop-text: #141518;
   --shadow: none;
   color-scheme: dark;
 }
@@ -112,7 +134,7 @@ body.recording .logo-live { display: block; }
 
 .top-text { min-width: 0; }
 
-/* Recording time, top right. Quiet until recording, then red. */
+/* Recording time, top right. Quiet until recording. */
 .top-right {
   display: flex;
   flex-direction: column;
@@ -133,16 +155,14 @@ body.recording .logo-live { display: block; }
   color: var(--muted);
   opacity: 0.6;
 }
-body.recording .timer { color: var(--accent); opacity: 1; }
-body.recording .timer::before {
-  content: "";
-  width: 11px;
-  height: 11px;
-  border-radius: 50%;
-  background: var(--accent);
-  animation: blink 1.2s ease-in-out infinite;
+body.recording .timer {
+  font-size: 34px;
+  line-height: 42px;
+  font-weight: 500;
+  letter-spacing: -0.6px;
+  color: var(--text);
+  opacity: 1;
 }
-@keyframes blink { 50% { opacity: 0.25; } }
 
 /* "Podcast ▾  saves to ~/Movies/Podcast" */
 .profile-line {
@@ -318,7 +338,6 @@ main {
 }
 .row:hover .rename, .rename:focus-visible { opacity: 1; }
 .rename:hover { background: var(--line); color: var(--text); }
-body.recording .rename { display: none; }
 /* While renaming, the name line must not clip the field's border (it sits
    a little to the left so the typed text lines up with the name). */
 .row-name:has(.name-edit) { overflow: visible; }
@@ -346,7 +365,6 @@ body.recording .rename { display: none; }
 .row.missing .switch { opacity: 0.4; }
 .row.missing.on .switch { background: var(--accent); }
 .row.missing.on .switch::after { transform: translateX(14px); }
-body.recording .row.missing { display: none; }
 
 /* Health: a coloured dot plus what the device is delivering. */
 .health {
@@ -372,20 +390,11 @@ body.recording .row.missing { display: none; }
 .dot.dropping { background: var(--accent); }
 .dot.unknown { background: var(--meter-off); }
 
-/* Sparkline: data rate over the last minute, while recording. */
-.spark {
-  width: 72px;
-  height: 14px;
-  margin-left: auto; /* lined up on the right, whatever the text's length */
-  padding-left: 8px;
-  flex: none;
-}
-/* Narrow window: the status gets the whole width, the line goes below it. */
+/* Narrow window: the status wraps instead of being cut off. */
 @media (max-width: 600px) {
-  .health { flex-wrap: wrap; align-items: flex-start; }
-  .health .dot { margin-top: 5px; }
-  .health-text { flex: 1 1 calc(100% - 14px); white-space: normal; }
-  .spark { margin-left: 14px; padding-left: 0; }
+  .row .health { align-items: flex-start; }
+  .row .health .dot { margin-top: 5px; }
+  .row .health-text { white-space: normal; }
 }
 
 /* Small preview of a switched-on camera or screen, right of the name, with
@@ -525,36 +534,7 @@ body.recording .row.missing { display: none; }
 }
 .audio-check input { margin: 0; accent-color: var(--accent); cursor: pointer; }
 .audio-check:has(input:checked) { color: var(--text); }
-body.recording .audio-check { cursor: default; }
-body.recording .audio-check:not(:has(input:checked)) { display: none; }
 
-/* While recording, show only the sources being recorded. */
-body.recording .row.off { display: none; }
-body.recording .group.idle-only { display: none; }
-body.recording .switch { display: none; }
-body.recording .row { cursor: default; }
-
-/* While recording, a red dot takes the switch's place: same width (so the
-   names don't move), in the middle of the row whether or not it has a
-   preview. */
-.live-dot {
-  width: 34px;
-  align-self: center;
-  flex: none;
-  display: none;
-  align-items: center;
-  justify-content: center;
-}
-.live-dot::before {
-  content: "";
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: var(--accent);
-  animation: pulse 1.6s ease-in-out infinite;
-}
-body.recording .toggle { display: none; }
-body.recording .live-dot { display: flex; }
 @keyframes pulse { 50% { opacity: 0.35; } }
 
 /* Level meter for microphones. */
@@ -616,7 +596,6 @@ body.recording .live-dot { display: flex; }
 }
 .add-input:hover, .add-input[aria-expanded="true"] { border-color: var(--muted); }
 .add-input svg { width: 9px; height: 9px; stroke: currentColor; stroke-width: 1.8; fill: none; }
-body.recording .add-input { display: none; }
 .add-menu { min-width: 260px; overflow-y: auto; padding: 4px; }
 .add-menu button { gap: 8px; }
 .menu-main { overflow: hidden; text-overflow: ellipsis; }
@@ -639,7 +618,6 @@ body.recording .add-input { display: none; }
 .remove svg { width: 10px; height: 10px; stroke: currentColor; stroke-width: 1.5; fill: none; }
 .row:hover .remove, .remove:focus-visible { opacity: 1; }
 .remove:hover { background: var(--line); color: var(--text); }
-body.recording .remove { display: none; }
 
 /* After a recording ---------------------------------------------------- */
 .saved {
@@ -702,7 +680,7 @@ body.recording .remove { display: none; }
   background: var(--bg);
 }
 
-/* Red pill: white dot + "Record"; while recording, white square + "Stop Recording". */
+/* Red pill: white dot + "Record". While recording: "Stop", see the track sheet. */
 .record {
   display: flex;
   align-items: center;
@@ -730,11 +708,6 @@ body.recording .remove { display: none; }
   border-radius: 50%;
   background: #fff;
   transition: border-radius 0.2s, width 0.2s, height 0.2s;
-}
-body.recording .record-glyph {
-  width: 14px;
-  height: 14px;
-  border-radius: 3px;
 }
 body.busy .record-glyph { opacity: 0.6; }
 
@@ -1056,3 +1029,168 @@ body.busy .record-glyph { opacity: 0.6; }
 }
 .theme-toggle[aria-checked="true"] .theme-knob { transform: translateX(20px); background: var(--text); }
 .theme-toggle:hover { color: var(--text); }
+
+/* Track sheet: the window while recording ------------------------------- */
+/* --label is the column of names; --edge the space around a track's strip
+   (only in a narrow window); --end how far the recording has come. */
+.tracks {
+  --label: 250px;
+  --edge: 0px;
+  position: relative;
+  padding-bottom: 2px;
+}
+body.recording main { padding: 0 20px 16px; }
+
+.ruler {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  height: 20px;
+  background: var(--bg);
+  /* 1px: the cards' border */
+  padding: 0 calc(var(--edge) + 1px) 0 calc(var(--label) + var(--edge) + 1px);
+}
+.ruler-times {
+  position: relative;
+  display: flex;
+  height: 100%;
+  font-size: 11px;
+  line-height: 14px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.ruler-times span { flex: 1 1 0; }
+/* The red dot at the recording end, and its line down the tracks. */
+.ruler-times::after {
+  content: "";
+  position: absolute;
+  left: calc(var(--end, 0px) - 5px);
+  top: 11px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--rec);
+}
+.playhead {
+  position: absolute;
+  z-index: 2;
+  left: calc(var(--label) + var(--edge) + var(--end, 0px));
+  top: 20px;
+  bottom: 0;
+  width: 2px;
+  background: var(--rec);
+  pointer-events: none;
+}
+
+.track-group + .track-group { margin-top: 10px; }
+.track-group h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  margin: 0;
+  padding-left: 2px;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+}
+.track-group h2 svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.track-count { font-size: 12px; font-weight: 400; color: var(--muted); }
+.track-group .card { border-radius: 10px; box-shadow: none; }
+
+.track { display: flex; align-items: center; height: 61px; }
+.track + .track { border-top: 1px solid var(--line); }
+.track-label { flex: none; width: var(--label); padding: 0 12px 0 16px; }
+.track-label .row-name { font-size: 14px; line-height: 19px; font-weight: 500; }
+.track-label .device-name { font-weight: 400; }
+.track-detail {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lane { position: relative; flex: 1; min-width: 0; height: 46px; }
+.lane canvas { display: block; width: 100%; height: 46px; }
+/* What the device is delivering, readable over the snapshots. */
+.lane .health {
+  position: absolute;
+  left: 4px;
+  bottom: 4px;
+  max-width: calc(100% - 8px);
+  height: 18px;
+  padding: 0 7px 0 6px;
+  border-radius: 4px;
+  background: rgba(20, 21, 24, 0.72);
+  color: #fff;
+  font-size: 11px;
+  line-height: 18px;
+  font-weight: 500;
+}
+.lane .dot { width: 7px; height: 7px; }
+
+@media (max-width: 900px) { .tracks { --label: 200px; } }
+/* Narrow window: each name goes above its track, and the red line only
+   crosses the tracks, not the names. */
+@media (max-width: 640px) {
+  .tracks { --label: 0px; --edge: 12px; }
+  .track { display: block; height: auto; padding: 8px 12px 10px; }
+  .track-label { width: auto; padding: 0 0 6px; display: flex; align-items: baseline; gap: 10px; }
+  .track-label .row-name { flex: 1; font-size: 13px; }
+  .track-detail { flex: none; max-width: 60%; }
+  .playhead { display: none; }
+  .lane::after {
+    content: "";
+    position: absolute;
+    left: calc(var(--end, 0px) - 1px);
+    top: -2px;
+    bottom: -2px;
+    width: 2px;
+    background: var(--rec);
+  }
+}
+
+/* The bottom bar while recording. */
+body.recording .dock {
+  justify-content: space-between;
+  height: 72px;
+  padding: 0 20px;
+  background: var(--surface);
+}
+body.recording .record {
+  height: 44px;
+  padding: 0 22px;
+  border-radius: 8px;
+  background: var(--stop);
+  color: var(--stop-text);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0;
+  box-shadow: none;
+}
+body.recording .record-glyph {
+  width: 14px;
+  height: 14px;
+  border-radius: 2px;
+  background: var(--rec);
+}
+body.recording .dock-sub { display: flex; gap: 4px; line-height: 18px; white-space: nowrap; }
+.dock-folder {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.dock-folder:disabled { cursor: default; text-decoration: none; }

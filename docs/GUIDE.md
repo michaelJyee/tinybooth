@@ -128,10 +128,21 @@ something on the screen changes, so a still slide records far fewer, and
 nothing is lost. Every dropout during a recording is also counted in the result
 card and in `session.json` (`dropouts`, `lost_ms`).
 
-While recording, each input also gets a thin line graph of its data rate over
-the last minute, in the same colors as the light. A dip that turned yellow or
-red stays visible after the light goes back to green, so you can see a hiccup
-you missed.
+### The track sheet
+
+While recording, the window shows a timeline with one track per file, growing
+to the right as you record:
+
+- **Cameras and screens** show snapshots of what was recorded. The picture at
+  the red line is live.
+- **Microphones** show how loud the sound was. A flat track means silence:
+  check that the microphone isn't muted.
+- **A yellow mark** shows where data was lost or the device started
+  struggling. It stays after the light goes back to green, so you can see a
+  hiccup you missed.
+
+The timeline zooms out by itself during long recordings. Click the folder at
+the bottom to open it. Widen the window to see more of each track.
 
 ### Previews and performance
 
@@ -141,7 +152,8 @@ it. For the preview, macOS makes a separate 320-pixel copy of each frame
 (about 1/36 of a 1080p frame), and Tinybooth turns 8 of those per second
 into a small JPEG (4 per second while recording). If anything about the
 preview falls behind, macOS throws away *preview* frames only. The recording
-never waits. To be extra careful on a slow Mac, click **Hide previews**.
+never waits. To be extra careful on a slow Mac, click **Hide previews**
+(tracks then show no snapshots).
 
 ## Using the command line
 

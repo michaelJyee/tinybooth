@@ -12,6 +12,7 @@
 //   #noperm                         macOS hasn't allowed screen recording
 //   #menu                           open the profile menu after loading
 //   #record                         start recording right after loading
+//   #fast=20                        recordings run 20 times as fast (to fill the tracks)
 //   #saved                          record ~1.5 s, then stop (shows the result card)
 //   #dark                           switch to dark mode
 //   #error                          make start fail with a permission error
@@ -102,6 +103,8 @@
   const tidy = () => {}; // Inputs stay in the profile until removed.
 
   let session = null;
+  const speed = Number(opts.get("fast")) || 1;
+  const elapsed = () => (Date.now() - session.started) * speed;
   let armed = [];
   let previews = true;
   const seq = {};
@@ -109,9 +112,16 @@
   // Drawn scenes standing in for live pictures: see scenes.js.
   const picture = window.previewScene;
 
+  // A level that comes and goes like someone talking.
+  function speech(d) {
+    const t = Date.now() / 1000 + Number(d.label.slice(3)) * 4;
+    const talking = Math.max(0, Math.sin(t * 0.9) + 0.5 * Math.sin(t * 0.37));
+    return Math.min(1, talking * (0.5 + Math.random() * 0.3) + Math.random() * 0.08);
+  }
+
   function health(d) {
     const recording = session && session.ids.includes(d.id);
-    // fake-cam-1 hiccups for 2 s out of every 12 while recording (for the sparklines).
+    // fake-cam-1 hiccups for 2 s out of every 12 while recording (for the marks on its track).
     const hiccup = recording && !opts.has("hero") && d.id === "fake-cam-1" && (Date.now() / 1000) % 12 < 2;
     const level = d.id === "fake-cam-2" ? "struggling" : d.id === "fake-mic-2" ? "dropping"
       : hiccup ? "dropping" : "good";
@@ -242,19 +252,19 @@
         throw "camera access is denied. Open System Settings → Privacy & Security → Camera, allow the app you run Tinybooth from, then restart it.";
       }
       armed = ids;
-      session = { ids, started: Date.now() - (opts.has("record") ? 83000 : 0) };
+      session = { ids, started: Date.now() };
       return "/Users/you/Movies/Tinybooth/2026-12-28_14-30-05";
     },
     status: () => ({
       recording: !!session,
       busy: false,
       dir: session ? `${profiles[active].folder}/2026-12-28_14-30-05` : null,
-      elapsed_ms: session ? Date.now() - session.started : 0,
+      elapsed_ms: session ? elapsed() : 0,
       tracks: devices.filter((d) => armed.includes(d.id)).map((d) => {
         if (d.kind !== "microphone" && previews) seq[d.id] = (seq[d.id] || 0) + 1;
         return {
           id: d.id, label: d.label, kind: d.kind, name: d.name,
-          meter: d.kind === "microphone" ? 0.35 + Math.random() * 0.4 : null,
+          meter: d.kind === "microphone" ? speech(d) : null,
           health: health(d),
           preview_seq: d.kind !== "microphone" && previews ? seq[d.id] : null,
         };
@@ -264,7 +274,7 @@
       const chosen = devices.filter((d) => session.ids.includes(d.id));
       const report = {
         dir: "/Users/you/Movies/Tinybooth/2026-12-28_14-30-05",
-        duration_ms: Date.now() - session.started,
+        duration_ms: elapsed(),
         problems: [],
         tracks: chosen.map((d) => ({
           label: d.label,

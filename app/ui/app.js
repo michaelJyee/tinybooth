@@ -13,6 +13,10 @@
 // (`select_devices`), so the window shows its health light, data rate, level
 // meter (mics) and a small preview (cameras). `status` is polled a few times
 // a second; preview images are only fetched when a new one is available.
+//
+// Track sheet. While recording, the list of inputs is replaced by a timeline
+// with one track per file: snapshots of what each camera and screen has
+// recorded, and the sound level of each microphone (see "track sheet").
 
 "use strict";
 
@@ -26,9 +30,6 @@ const KINDS = [
 ];
 
 const POLL_MS = 125;
-// Sparklines: one point every half second, the last minute.
-const SPARK_EVERY_MS = 500;
-const SPARK_POINTS = 120;
 
 const HEALTH_TITLES = {
   good: "Healthy: all data is arriving",
@@ -57,9 +58,8 @@ const state = {
   previewSeq: {},
   previewUrl: {},
   previewLoading: new Set(),
-  // While recording: recent data rate and health per device, for the
-  // sparklines. id -> [{ at, bits, level }], oldest first.
-  history: {},
+  // While recording: what each track has recorded so far, per device id.
+  takes: {},
   // macOS permission per kind: "granted", "denied", "not_determined", "restricted".
   permissions: {},
 };
@@ -452,68 +452,6 @@ function describeHealth(device, track) {
   return parts.join(" · ");
 }
 
-// Sparklines ------------------------------------------------------------
-// A thin line per input while recording: its data rate over the last
-// minute, colored like the health light (green / yellow / red) at each
-// moment, so a dropout stays visible as a red dip after the light recovers.
-
-function recordHistory(tracks) {
-  const now = performance.now();
-  for (const track of tracks) {
-    const points = (state.history[track.id] ||= []);
-    const last = points[points.length - 1];
-    if (last && now - last.at < SPARK_EVERY_MS) continue;
-    points.push({ at: now, bits: track.health.bits_per_second || 0, level: track.health.level });
-    if (points.length > SPARK_POINTS) points.shift();
-  }
-}
-
-function sparkHtml(device) {
-  if (!state.recording) return "";
-  return `<canvas class="spark" data-spark="${escapeHtml(device.id)}" aria-hidden="true"></canvas>`;
-}
-
-function drawSpark(id) {
-  const canvas = document.querySelector(`[data-spark="${CSS.escape(id)}"]`);
-  if (!canvas) return;
-  const points = state.history[id] || [];
-  const ratio = window.devicePixelRatio || 1;
-  const width = canvas.clientWidth;
-  const height = canvas.clientHeight;
-  if (canvas.width !== Math.round(width * ratio)) {
-    canvas.width = Math.round(width * ratio);
-    canvas.height = Math.round(height * ratio);
-  }
-  const ctx = canvas.getContext("2d");
-  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-  ctx.clearRect(0, 0, width, height);
-  if (points.length < 2) return;
-
-  // Newest point on the right; the line grows in from the right edge.
-  const step = width / (SPARK_POINTS - 1);
-  const x0 = width - (points.length - 1) * step;
-  const top = Math.max(...points.map((p) => p.bits)) * 1.15 || 1;
-  const pad = 1.5; // keep the line inside the box
-  const y = (bits) => pad + (height - 2 * pad) * (1 - bits / top);
-  const style = getComputedStyle(document.documentElement);
-  const colors = {
-    good: style.getPropertyValue("--ok"),
-    struggling: style.getPropertyValue("--warn"),
-    dropping: style.getPropertyValue("--accent"),
-    unknown: style.getPropertyValue("--muted"),
-  };
-  ctx.lineWidth = 1.25;
-  ctx.lineJoin = "round";
-  ctx.lineCap = "round";
-  for (let i = 1; i < points.length; i++) {
-    ctx.strokeStyle = colors[points[i].level] || colors.unknown;
-    ctx.beginPath();
-    ctx.moveTo(x0 + (i - 1) * step, y(points[i - 1].bits));
-    ctx.lineTo(x0 + i * step, y(points[i].bits));
-    ctx.stroke();
-  }
-}
-
 function healthLevel(track) {
   if (!track) return state.pending ? "unknown" : "dropping";
   return track.health.level;
@@ -543,7 +481,6 @@ function deviceRow(d) {
     ? `<span class="health" data-health="${escapeHtml(d.id)}">
          <span class="dot ${healthLevel(state.tracks[d.id])}"></span>
          <span class="health-text">${escapeHtml(describeHealth(d, state.tracks[d.id]))}</span>
-         ${sparkHtml(d)}
        </span>`
     : escapeHtml(offDetail(d));
   const url = state.previewUrl[d.id];
@@ -563,7 +500,6 @@ function deviceRow(d) {
                aria-label="Record ${escapeHtml(nameOf(d) || d.name)}">
         <span class="switch"></span>
       </label>
-      <span class="live-dot"></span>
       <span class="row-text">
         <div class="row-name">${nameHtml(d)}</div>
         <div class="row-detail">${detail}</div>
@@ -583,12 +519,11 @@ function deviceRow(d) {
 }
 
 // Where a switched-on input's file goes. Each recording gets a new folder
-// named by its date and time: "…" until recording, then the real one.
+// named by its date and time, shown as "…" here.
 function savePath(d) {
   const file = inputFor(d)?.file;
   if (!file || !state.profile) return "";
-  const folder = state.recording && state.recordingDir ? state.recordingDir : `${state.profile.folder}/…`;
-  return `${tildePath(folder)}/${file}`;
+  return `${tildePath(state.profile.folder)}/…/${file}`;
 }
 
 /// A path that only wraps between folders, never inside a name.
@@ -599,7 +534,7 @@ function pathHtml(path) {
 function savePathHtml(d) {
   const path = savePath(d);
   if (!path) return "";
-  return `<div class="save-path" data-save-path="${escapeHtml(d.id)}"
+  return `<div class="save-path"
        title="Each recording gets its own folder, named by date and time.">${pathHtml(path)}</div>`;
 }
 
@@ -749,21 +684,25 @@ function render() {
   const typing = main.querySelector(".name-edit");
   const typed = typing ? { id: typing.dataset.nameFor, value: typing.value } : null;
   // Only the inputs added to this profile are listed; each section's "Add …"
-  // button adds more. Every section shows (empty ones say so) except while
-  // recording, when only the ones recording do.
+  // button adds more. Empty sections say so.
   const added = state.devices.filter((d) => inputFor(d));
   // One "Hide previews" for all of them, in the header, while any camera or
   // screen is on.
   const previewsButton = $("previews-toggle");
   previewsButton.hidden = !added.some((d) => d.kind !== "microphone" && isOn(d));
   previewsButton.textContent = state.previews ? "Hide previews" : "Show previews";
+  if (state.recording) {
+    main.innerHTML = trackSheetHtml();
+    updateDock();
+    drawTracks();
+    return;
+  }
   main.innerHTML = KINDS.map(({ kind, title, add, none }) => {
     const devices = added.filter((d) => d.kind === kind);
     const missing = missingInputs(kind);
-    const anyOn = devices.some(isOn);
     const rows = devices.map(deviceRow).join("") + missing.map(missingRow).join("");
     return `
-      <section class="group ${anyOn ? "" : "idle-only"}">
+      <section class="group">
         <h2>
           <span class="group-title">${KIND_ICONS[kind]}<span>${title}</span></span>
           <span class="group-actions">${addButton(kind, add)}</span>
@@ -782,7 +721,6 @@ function render() {
     }
   }
   updateDock();
-  for (const id of Object.keys(state.history)) drawSpark(id);
 }
 
 function addButton(kind, label) {
@@ -795,6 +733,251 @@ function offDetail(d) {
   if (d.window) return "Application window";
   if (d.app) return "Application, all windows";
   return d.detail || "";
+}
+
+// ------------------------------------------------------------ track sheet --
+// The window while recording: a time ruler and one track per file, growing
+// to the right as it records. Cameras and screens show snapshots of what was
+// recorded, microphones their level, and a yellow mark shows where data was
+// lost or the device struggled.
+//
+// All of it comes from the previews and levels the window already gets; the
+// files being written are never touched. What's kept per track stays small
+// however long the take: when a list is full, every other entry goes and new
+// ones are added half as often.
+
+const RULER_STEPS_S = [10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
+const RULER_LABEL_PX = 194; // roughly how far apart the ruler's times are
+const SNAPSHOT_EVERY_MS = 2000;
+const SNAPSHOTS_MAX = 120;
+const LEVEL_EVERY_MS = 250;
+const LEVELS_MAX = 600;
+const LANE_PX = 46;
+
+/// What has been recorded from one device in this take.
+function takeOf(id) {
+  return (state.takes[id] ||= {
+    snapshots: [], // { at, image }, oldest first
+    every: SNAPSHOT_EVERY_MS,
+    live: null, // the newest picture, shown at the recording end
+    levels: [], // loudest level (0 to 1) in each `levelEvery` ms
+    levelEvery: LEVEL_EVERY_MS,
+    marks: [], // times (ms) of dropouts and struggles
+    drops: null, // dropouts so far; null until the first status
+    dropsBefore: 0, // dropouts from before this take
+    health: "good",
+  });
+}
+
+/// A track's status counting only the dropouts of this take.
+function sinceStart(id, track) {
+  const before = state.recording ? state.takes[id]?.dropsBefore : 0;
+  if (!track || !before) return track;
+  return { ...track, health: { ...track.health, dropouts: Math.max(0, track.health.dropouts - before) } };
+}
+
+/// Note levels and trouble from a status update.
+function recordTracks(tracks, elapsed) {
+  for (const track of tracks) {
+    const take = takeOf(track.id);
+    const { dropouts, level } = track.health;
+    if (take.drops === null) take.drops = take.dropsBefore = dropouts;
+    const trouble = (l) => l === "struggling" || l === "dropping";
+    const worse = trouble(level) && !trouble(take.health);
+    const last = take.marks[take.marks.length - 1] ?? -Infinity;
+    if ((dropouts > take.drops || worse) && elapsed - last >= 1000) take.marks.push(elapsed);
+    take.drops = dropouts;
+    take.health = level;
+
+    if (track.meter == null) continue;
+    let slot = Math.floor(elapsed / take.levelEvery);
+    while (slot >= LEVELS_MAX) {
+      const pairs = [];
+      for (let i = 0; i < take.levels.length; i += 2) {
+        pairs.push(Math.max(take.levels[i] || 0, take.levels[i + 1] || 0));
+      }
+      take.levels = pairs;
+      take.levelEvery *= 2;
+      slot = Math.floor(elapsed / take.levelEvery);
+    }
+    take.levels[slot] = Math.max(take.levels[slot] || 0, track.meter);
+  }
+}
+
+/// A new preview arrived: it becomes the live picture, and every so often
+/// also a snapshot that stays on the track.
+function addSnapshot(id, url) {
+  const take = takeOf(id);
+  const at = timer.shown;
+  const picture = new Image();
+  picture.onload = () => {
+    if (!picture.naturalWidth || state.takes[id] !== take) return;
+    // Kept at the size it is drawn (for sharp displays), not full size.
+    const image = document.createElement("canvas");
+    image.height = LANE_PX * 2;
+    image.width = Math.max(1, Math.round(image.height * picture.naturalWidth / picture.naturalHeight));
+    image.getContext("2d").drawImage(picture, 0, 0, image.width, image.height);
+    take.live = image;
+    const last = take.snapshots[take.snapshots.length - 1];
+    if (last && at - last.at < take.every) return;
+    take.snapshots.push({ at, image });
+    if (take.snapshots.length > SNAPSHOTS_MAX) {
+      take.snapshots = take.snapshots.filter((_, i) => i % 2 === 0);
+      take.every *= 2;
+    }
+  };
+  picture.src = url;
+}
+
+/// "1920×1080", "48 kHz · 1 ch"
+function trackDetail(d) {
+  const input = inputFor(d);
+  const mode = input?.mode;
+  const detail = mode ? `${mode.width}×${mode.height}` : (d.detail || "").replace(/(\d)x(\d)/g, "$1×$2");
+  return d.kind === "camera" && d.has_audio && input?.audio ? `${detail} · with audio` : detail;
+}
+
+function trackHtml(d) {
+  const id = escapeHtml(d.id);
+  const name = nameOf(d) || d.name;
+  const track = sinceStart(d.id, state.tracks[d.id]);
+  const health = `<span class="health" data-health="${id}">
+      <span class="dot ${healthLevel(track)}"></span>
+      <span class="health-text">${escapeHtml(describeHealth(d, track))}</span>
+    </span>`;
+  // A microphone's status sits under its name, leaving its waveform clear.
+  const mic = d.kind === "microphone";
+  const shows = mic ? "Sound level" : "Snapshots";
+  return `
+    <div class="track">
+      <div class="track-label" title="${escapeHtml(inputFor(d)?.file || "")}">
+        <div class="row-name"><span class="input-name">${escapeHtml(name)}</span>${
+          name === d.name ? "" : `<span class="device-name">${escapeHtml(d.name)}</span>`}</div>
+        <div class="track-detail">${mic ? health : escapeHtml(trackDetail(d))}</div>
+      </div>
+      <div class="lane">
+        <canvas data-lane="${id}" role="img" aria-label="${shows} recorded from ${escapeHtml(name)}"></canvas>
+        ${mic ? "" : health}
+      </div>
+    </div>`;
+}
+
+function trackSheetHtml() {
+  const groups = KINDS.map(({ kind, title }) => {
+    const devices = selectedDevices().filter((d) => d.kind === kind);
+    if (!devices.length) return "";
+    return `
+      <section class="track-group">
+        <h2>${KIND_ICONS[kind]}<span>${title}</span><span class="track-count">${devices.length} recording</span></h2>
+        <div class="card">${devices.map(trackHtml).join("")}</div>
+      </section>`;
+  }).join("");
+  return `
+    <div class="tracks" id="tracks">
+      <div class="ruler" aria-hidden="true"><div class="ruler-times" id="ruler"></div></div>
+      ${groups}
+      <div class="playhead" aria-hidden="true"></div>
+    </div>`;
+}
+
+/// The ruler's times: "05:00", from an hour on "1:05:00".
+function rulerTime(s) {
+  return clock(s * 1000).replace(/^00:/, "").replace(/^0(\d:\d\d:)/, "$1");
+}
+
+/// How much time fits across the tracks: it zooms out in steps, so the
+/// recording end never reaches the right edge.
+function timeScale(width, ms) {
+  const labels = Math.max(2, Math.round(width / RULER_LABEL_PX));
+  const fits = (s) => ms <= s * labels * 1000 * 0.85;
+  let step = RULER_STEPS_S.find(fits);
+  if (!step) for (step = 7200; !fits(step);) step *= 2;
+  return { step, labels, pxPerMs: width / (step * labels * 1000) };
+}
+
+function drawTracks() {
+  const sheetEl = $("tracks");
+  const ruler = $("ruler");
+  if (!sheetEl || !ruler.clientWidth) return;
+  const width = ruler.clientWidth;
+  const elapsed = timer.shown;
+  const { step, labels, pxPerMs } = timeScale(width, elapsed);
+  const key = `${step}/${labels}`;
+  if (ruler.dataset.key !== key) {
+    ruler.dataset.key = key;
+    ruler.innerHTML = Array.from({ length: labels }, (_, i) => `<span>${rulerTime(i * step)}</span>`).join("");
+  }
+  const end = elapsed * pxPerMs;
+  sheetEl.style.setProperty("--end", `${end}px`);
+
+  const style = getComputedStyle(document.documentElement);
+  const color = (name) => style.getPropertyValue(name).trim();
+  const colors = { clip: color("--clip"), audio: color("--audio"), bar: color("--bar"), mark: color("--mark") };
+  for (const canvas of sheetEl.querySelectorAll("[data-lane]")) {
+    drawLane(canvas, deviceById(canvas.dataset.lane), { width, end, pxPerMs, colors });
+  }
+}
+
+function drawLane(canvas, device, { width, end, pxPerMs, colors }) {
+  if (!device) return;
+  const ratio = window.devicePixelRatio || 1;
+  if (canvas.width !== Math.round(width * ratio)) {
+    canvas.width = Math.round(width * ratio);
+    canvas.height = Math.round(LANE_PX * ratio);
+  }
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  ctx.clearRect(0, 0, width, LANE_PX);
+  if (end < 0.5) return;
+  const take = takeOf(device.id);
+  const mic = device.kind === "microphone";
+  ctx.save();
+  // Everything stays inside the recorded part: rounded on the left, open on
+  // the right where it's still growing.
+  ctx.beginPath();
+  ctx.roundRect(0, 0, end, LANE_PX, [4, 0, 0, 4]);
+  ctx.clip();
+  ctx.fillStyle = mic ? colors.audio : colors.clip;
+  ctx.fillRect(0, 0, end, LANE_PX);
+  if (mic) drawLevels(ctx, take, end, pxPerMs, colors.bar);
+  else if (state.previews) drawSnapshots(ctx, take, end, pxPerMs);
+  ctx.fillStyle = colors.mark;
+  for (const at of take.marks) ctx.fillRect(Math.min(at * pxPerMs, end - 3), 0, 3, LANE_PX);
+  ctx.restore();
+}
+
+/// Bars 3px wide, 2px apart; each as tall as the loudest moment it covers.
+function drawLevels(ctx, take, end, pxPerMs, color) {
+  ctx.fillStyle = color;
+  for (let x = 4; x + 3 <= end; x += 5) {
+    const from = Math.floor(x / pxPerMs / take.levelEvery);
+    const to = Math.max(from + 1, Math.floor((x + 5) / pxPerMs / take.levelEvery));
+    let level = 0;
+    for (let i = from; i < to; i++) level = Math.max(level, take.levels[i] || 0);
+    const height = 8 + 30 * Math.min(1, level);
+    ctx.beginPath();
+    ctx.roundRect(x, (LANE_PX - height) / 2, 3, height, 1);
+    ctx.fill();
+  }
+}
+
+/// A filmstrip: each frame is the snapshot taken nearest that time, and the
+/// one at the recording end is live.
+function drawSnapshots(ctx, take, end, pxPerMs) {
+  if (!take.live) return;
+  const frame = LANE_PX * take.live.width / take.live.height;
+  const gap = 1;
+  // A frame stays empty if nothing was seen around then (previews hidden).
+  const reach = Math.max((frame + gap) / pxPerMs, take.every * 1.5);
+  let i = 0;
+  for (let x = 0; x < end; x += frame + gap) {
+    const at = x / pxPerMs;
+    const list = take.snapshots;
+    while (i + 1 < list.length && Math.abs(list[i + 1].at - at) <= Math.abs(list[i].at - at)) i++;
+    if (list[i] && Math.abs(list[i].at - at) <= reach) ctx.drawImage(list[i].image, x, 0, frame, LANE_PX);
+  }
+  ctx.fillRect(end - frame - 2 * gap, 0, frame + 2 * gap, LANE_PX); // the clip's color, as an edge
+  ctx.drawImage(take.live, end - frame, 0, frame, LANE_PX);
 }
 
 // ------------------------------------------------- "Add screen capture" --
@@ -1172,7 +1355,7 @@ function updateDock() {
     : stopping
       ? "Finishing…"
       : state.recording
-        ? "Stop Recording"
+        ? "Stop"
         : "Record";
 
   if (starting) {
@@ -1180,7 +1363,10 @@ function updateDock() {
   } else if (stopping) {
     $("dock-sub").textContent = "Finishing files…";
   } else if (state.recording) {
-    $("dock-sub").textContent = `Saving ${plural(n, "source")}, each to its own file`;
+    // The take's own folder once it exists; click to open it.
+    const folder = tildePath(state.recordingDir || state.profile.folder);
+    $("dock-sub").innerHTML = `<span>Saving ${plural(n, "file")} to</span>
+      <button class="dock-folder" data-open-take title="Open this folder" ${state.recordingDir ? "" : "disabled"}>${escapeHtml(folder)}</button>`;
   } else if (n === 0) {
     $("dock-sub").textContent = "Turn on an input to record";
   } else {
@@ -1205,10 +1391,10 @@ async function start() {
   try {
     await state.chain; // let earlier profile changes land first
     await invoke("start_recording");
-    state.history = {}; // each take's sparklines start empty
+    state.takes = {}; // each take's tracks start empty
     state.recording = true;
     startTimer();
-    render(); // adds the sparklines
+    render(); // shows the track sheet
     ensurePolling();
   } catch (e) {
     showError(e);
@@ -1234,7 +1420,8 @@ async function stop() {
     showError(e);
   } finally {
     state.busy = false;
-    render(); // removes the sparklines
+    state.takes = {};
+    render(); // back to the list of inputs
     resetMeters();
   }
 }
@@ -1257,17 +1444,14 @@ async function pollStatus() {
     if (status.busy) return; // devices are being opened; ask again shortly
     if (status.recording && state.recording) syncTimer(status.elapsed_ms);
     if (status.recording && state.recording && status.dir && status.dir !== state.recordingDir) {
-      // Now the folder exists: show it in place of "…".
       state.recordingDir = status.dir;
-      for (const el of document.querySelectorAll("[data-save-path]")) {
-        const device = deviceById(el.dataset.savePath);
-        if (device) el.innerHTML = pathHtml(savePath(device));
-      }
+      updateDock(); // shows the folder
     }
     state.tracks = {};
     for (const track of status.tracks) state.tracks[track.id] = track;
-    if (status.recording && state.recording) recordHistory(status.tracks);
+    if (status.recording && state.recording) recordTracks(status.tracks, status.elapsed_ms);
     for (const device of selectedDevices()) updateRow(device, state.tracks[device.id]);
+    if (state.recording) drawTracks();
   } catch {
     /* a missed status update is harmless */
   } finally {
@@ -1281,10 +1465,9 @@ function updateRow(device, track) {
   if (health) {
     const level = healthLevel(track);
     health.querySelector(".dot").className = `dot ${level}`;
-    health.querySelector(".health-text").textContent = describeHealth(device, track);
+    health.querySelector(".health-text").textContent = describeHealth(device, sinceStart(device.id, track));
     health.title = track ? HEALTH_TITLES[level] : "";
   }
-  drawSpark(device.id);
   const fill = document.querySelector(`[data-meter="${CSS.escape(device.id)}"]`);
   if (fill) {
     const level = track && track.meter != null ? track.meter : 0;
@@ -1306,6 +1489,7 @@ async function loadPreview(id, seq) {
     if (!url || !device || !isOn(device) || !state.previews) return;
     state.previewSeq[id] = seq;
     state.previewUrl[id] = url;
+    if (state.recording) addSnapshot(id, url);
     const img = document.querySelector(`[data-preview="${CSS.escape(id)}"]`);
     if (img) {
       img.src = url;
@@ -1416,6 +1600,11 @@ async function init() {
   });
   $("banner-close").addEventListener("click", hideError);
   $("saved-close").addEventListener("click", () => { $("saved").hidden = true; });
+  $("dock-sub").addEventListener("click", (e) => {
+    if (e.target.closest("[data-open-take]") && state.recordingDir) {
+      invoke("reveal", { path: state.recordingDir }).catch(showError);
+    }
+  });
   $("reveal").addEventListener("click", revealLast);
   $("delete-take").addEventListener("click", deleteLast);
   if (!/Mac/.test(navigator.platform)) $("reveal").textContent = "Show folder";
