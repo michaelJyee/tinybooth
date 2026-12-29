@@ -95,7 +95,7 @@ make install-cli   # install the `tinybooth` command
 ## Roadmap
 
 Windows and Linux (microphones already work there; cameras, screens and the
-app are next), a system-audio track, and longer audio files (over ~6 hours
+app are next), and longer audio files (over ~6 hours
 per mic).
 
 ## License

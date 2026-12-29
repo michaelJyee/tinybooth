@@ -521,7 +521,7 @@ main {
 .mode-select:disabled { cursor: default; opacity: 0.7; }
 .mode-select:disabled:hover { border-color: var(--line); }
 
-/* "Record audio from this camera" */
+/* "Record audio from this camera", "Record audio from Safari" */
 .audio-check {
   display: inline-flex;
   align-items: center;

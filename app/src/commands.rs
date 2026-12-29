@@ -19,11 +19,12 @@ pub struct DeviceView {
     pub kind: DeviceKind,
     pub name: String,
     pub detail: Option<String>,
-    /// Cameras: has its own microphone that can be recorded with the video.
+    /// Sound can be recorded into its video file: cameras with their own
+    /// microphone, and screens.
     pub has_audio: bool,
     /// Cameras: the resolutions and frame rates it offers, best first.
     pub modes: Vec<VideoMode>,
-    /// Screens: the application this records (all its windows, or `window`).
+    /// Screens: the application this records (its front window, or `window`).
     pub app: Option<String>,
     /// Screens: the title of the one window this records.
     pub window: Option<String>,
@@ -37,7 +38,7 @@ impl From<&DeviceInfo> for DeviceView {
             kind: d.kind,
             name: d.name.clone(),
             detail: d.detail.clone(),
-            has_audio: d.kind == DeviceKind::Camera && d.camera_mic.is_some(),
+            has_audio: d.can_record_audio(),
             modes: d.modes.clone(),
             app: d.app.clone(),
             window: d.window.clone(),
@@ -53,7 +54,8 @@ pub struct InputView {
     pub device_name: String,
     pub name: Option<String>,
     pub on: bool,
-    /// Cameras: record the camera's own microphone into its video file.
+    /// Record sound into the video file: a camera's own microphone, or what
+    /// a screen plays.
     pub audio: bool,
     /// Cameras: the chosen resolution and frame rate (`None` = auto).
     pub mode: Option<VideoMode>,
@@ -268,17 +270,13 @@ pub fn set_input(
     })
 }
 
-/// Record (or not) a camera's own microphone into its video file.
-pub fn set_camera_audio(
-    studio: &Studio,
-    store: &ProfileStore,
-    id: &str,
-    audio: bool,
-) -> CmdResult<ProfilesView> {
+/// Record (or not) sound into the video file: a camera's own microphone, or
+/// what a screen plays.
+pub fn set_audio(studio: &Studio, store: &ProfileStore, id: &str, audio: bool) -> CmdResult<ProfilesView> {
     edit_profile(studio, store, |profile, devices| {
         let device = connected(devices, id)?;
-        if device.camera_mic.is_none() {
-            return Err(format!("{} has no microphone of its own", device.name));
+        if !device.can_record_audio() {
+            return Err(format!("{} has no sound to record with its video", device.name));
         }
         profile.set_audio(device, devices, audio);
         Ok(())
@@ -683,11 +681,11 @@ mod tests {
             .collect();
         assert!(!cams[0].has_audio && cams[1].has_audio);
 
-        let view = set_camera_audio(&studio, &store, "fake-cam-1", true).unwrap();
+        let view = set_audio(&studio, &store, "fake-cam-1", true).unwrap();
         assert!(view.inputs[0].audio);
         assert!(!view.inputs[0].on, "the checkbox doesn't switch the camera on");
-        let err = set_camera_audio(&studio, &store, "fake-cam-0", true).unwrap_err();
-        assert!(err.contains("no microphone"), "{err}");
+        let err = set_audio(&studio, &store, "fake-cam-0", true).unwrap_err();
+        assert!(err.contains("no sound"), "{err}");
 
         // Switched on, it's opened with its audio.
         set_input(&studio, &store, "fake-cam-1", Some(true), None).unwrap();
@@ -696,12 +694,24 @@ mod tests {
         set_folder(&studio, &store, out.path().to_str().unwrap()).unwrap();
         start_recording(&studio, &store).unwrap();
         stop_recording(&studio).unwrap();
-        assert!(
-            !set_camera_audio(&studio, &store, "fake-cam-1", false)
-                .unwrap()
-                .inputs[0]
-                .audio
-        );
+        assert!(!set_audio(&studio, &store, "fake-cam-1", false).unwrap().inputs[0].audio);
+    }
+
+    #[test]
+    fn screen_audio_is_off_until_ticked() {
+        let studio = studio();
+        let (_dir, store) = store();
+        let screens: Vec<_> = list_devices(&studio)
+            .unwrap()
+            .into_iter()
+            .filter(|d| d.kind == DeviceKind::Screen)
+            .collect();
+        assert!(!screens.is_empty() && screens.iter().all(|d| d.has_audio));
+        let view = add_input(&studio, &store, &screens[0].id).unwrap();
+        assert!(!view.inputs[0].audio);
+        let view = set_audio(&studio, &store, &screens[0].id, true).unwrap();
+        assert!(view.inputs[0].audio && view.inputs[0].on);
+        assert!(set_audio(&studio, &store, "fake-mic-0", true).is_err());
     }
 
     #[test]

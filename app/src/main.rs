@@ -195,16 +195,16 @@ async fn set_camera_mode(
     .await
 }
 
-/// Record (or not) a camera's own microphone with its video.
+/// Record (or not) a camera's microphone, or a screen's sound, with its video.
 #[tauri::command]
-async fn set_camera_audio(
+async fn set_audio(
     studio: State<'_, SharedStudio>,
     profiles: State<'_, SharedProfiles>,
     id: String,
     audio: bool,
 ) -> CmdResult<ProfilesView> {
     with_profiles(&studio, &profiles, move |s, p| {
-        commands::set_camera_audio(s, p, &id, audio)
+        commands::set_audio(s, p, &id, audio)
     })
     .await
 }
@@ -312,7 +312,7 @@ fn main() {
             rename_profile,
             delete_profile,
             set_input,
-            set_camera_audio,
+            set_audio,
             set_camera_mode,
             add_input,
             forget_input,

@@ -507,7 +507,7 @@ impl CameraCapture {
                 return Err(Error::device(&device, "camera is busy (in use by another app?)"));
             }
             session.addInput(&input);
-            if device.records_camera_audio()
+            if device.records_audio()
                 && let Some(mic_id) = device.camera_mic.as_deref()
                 && let Err(e) = add_camera_mic(&session, &device, mic_id)
             {
@@ -584,11 +584,7 @@ impl CameraCapture {
             Ok(CameraCapture {
                 resolution: format!(
                     "{width}x{height} @ {fps:.0} fps{}",
-                    if device.records_camera_audio() {
-                        " + audio"
-                    } else {
-                        ""
-                    }
+                    if device.records_audio() { " + audio" } else { "" }
                 ),
                 device,
                 clock,

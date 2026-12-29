@@ -93,6 +93,12 @@ maker's virtual camera (such as **Insta360 Virtual Camera**, made by the
 Insta360 Link Controller app) uses that maker's microphone, if exactly one is
 plugged in.
 
+**Screen audio.** A switched-on screen or application shows a similar box:
+**Record audio from Safari** (or whichever application) records that
+application's sound into its video file, and nothing else's. For a whole
+display it says **Record this Mac's audio** and records what all applications
+play. It's off by default, and Tinybooth's own sounds are never recorded.
+
 ### Profiles
 
 Everything you set up belongs to the current **profile**, shown at the top

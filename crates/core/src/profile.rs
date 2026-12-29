@@ -73,6 +73,7 @@ pub struct ProfileInput {
     #[serde(default)]
     pub on: bool,
     /// Cameras: also record the camera's own microphone into its video.
+    /// Screens: also record the sound they play.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub audio: bool,
     /// Cameras: the resolution and frame rate to record in (`None` = auto).
@@ -254,7 +255,8 @@ impl Profile {
         self.input_mut(device, devices).name = name.and_then(clean_name);
     }
 
-    /// Record (or not) a camera's own microphone into its video file.
+    /// Record (or not) sound into the video file: a camera's own microphone,
+    /// or what a screen plays.
     pub fn set_audio(&mut self, device: &DeviceInfo, devices: &[DeviceInfo], audio: bool) {
         self.input_mut(device, devices).audio = audio;
     }
@@ -277,10 +279,10 @@ impl Profile {
     }
 }
 
-/// `device` set up as `input` says: its name, and camera audio.
+/// `device` set up as `input` says: its name, audio and mode.
 fn apply(device: &DeviceInfo, input: &ProfileInput) -> DeviceInfo {
     let mut d = device.clone().with_nickname(input.name.as_deref());
-    d.record_audio = input.audio && d.kind == DeviceKind::Camera && d.camera_mic.is_some();
+    d.record_audio = input.audio && d.can_record_audio();
     // A mode this camera doesn't offer (say, the profile came from another
     // Mac) falls back to automatic rather than failing.
     d.video_mode = input.mode.filter(|m| d.modes.contains(m));
@@ -555,13 +557,28 @@ mod tests {
             p.set_audio(&devices[i].clone(), &devices, true);
         }
         let live = p.recording_devices(&devices).unwrap();
-        assert!(!live[0].records_camera_audio(), "cam0 has no mic");
-        assert!(live[1].records_camera_audio());
+        assert!(!live[0].records_audio(), "cam0 has no mic");
+        assert!(live[1].records_audio());
         p.set_on(&devices[1].clone(), &devices, false);
         assert!(
             p.inputs[1].audio,
             "switched off, it still remembers the audio choice"
         );
+    }
+
+    #[test]
+    fn screens_can_record_audio_and_microphones_ignore_it() {
+        let devices = devices();
+        let mut p = Profile::new("Audio");
+        for d in devices.iter().filter(|d| d.kind != DeviceKind::Camera) {
+            p.set_on(d, &devices, true);
+            p.set_audio(d, &devices, true);
+        }
+        let live = p.recording_devices(&devices).unwrap();
+        assert!(live.iter().any(|d| d.kind == DeviceKind::Screen));
+        for d in live {
+            assert_eq!(d.records_audio(), d.kind == DeviceKind::Screen, "{}", d.label());
+        }
     }
 
     #[test]

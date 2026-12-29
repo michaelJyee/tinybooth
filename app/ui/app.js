@@ -652,15 +652,18 @@ function onModeChange(select) {
   if (current) setCameraMode(id, { ...current, fps: Number(select.value) });
 }
 
-// Cameras with their own microphone: record its sound into the video file.
+// Record sound into the video file: a camera's own microphone, or what a
+// screen or application plays.
 function audioCheck(device) {
-  if (device.kind !== "camera" || !device.has_audio) return "";
+  if (!device.has_audio) return "";
+  const label = device.kind === "camera" ? "Record audio from this camera"
+    : device.app ? `Record audio from ${escapeHtml(device.app)}` : "Record this Mac's audio";
   const audio = Boolean(inputFor(device)?.audio);
   return `
     <label class="audio-check">
       <input type="checkbox" data-audio="${escapeHtml(device.id)}" ${audio ? "checked" : ""}
              ${state.recording ? "disabled" : ""}>
-      Record audio from this camera
+      ${label}
     </label>`;
 }
 
@@ -836,7 +839,7 @@ function trackDetail(d) {
   const input = inputFor(d);
   const mode = input?.mode;
   const detail = mode ? `${mode.width}×${mode.height}` : (d.detail || "").replace(/(\d)x(\d)/g, "$1×$2");
-  return d.kind === "camera" && d.has_audio && input?.audio ? `${detail} · with audio` : detail;
+  return d.has_audio && input?.audio ? `${detail} · with audio` : detail;
 }
 
 function trackHtml(d) {
@@ -1233,7 +1236,7 @@ function onToggle(event) {
   const mode = event.target.closest("select[data-res], select[data-fps]");
   if (mode) return onModeChange(mode);
   const audio = event.target.closest("input[data-audio]");
-  if (audio) return setCameraAudio(audio.dataset.audio, audio.checked);
+  if (audio) return setAudio(audio.dataset.audio, audio.checked);
   const input = event.target.closest("input[data-id]");
   if (!input || state.recording) return;
   const id = input.dataset.id;
@@ -1248,13 +1251,13 @@ function onToggle(event) {
   changeProfile("set_input", { id, on });
 }
 
-function setCameraAudio(id, audio) {
+function setAudio(id, audio) {
   if (state.recording) return;
   const device = deviceById(id);
   const existing = inputFor(device);
   if (existing) existing.audio = audio;
-  // Saving re-applies the profile, which re-opens the camera with (or without) audio.
-  changeProfile("set_camera_audio", { id, audio });
+  // Saving re-applies the profile, which re-opens the input with (or without) audio.
+  changeProfile("set_audio", { id, audio });
 }
 
 function onSourcesClick(event) {

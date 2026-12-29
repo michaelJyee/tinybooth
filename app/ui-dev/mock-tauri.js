@@ -45,7 +45,7 @@
     ["win:us.zoom.xos:42", "screen", 12, "zoom.us \u2014 Chat", "420×700", "zoom.us", "Chat"],
   ].map(([id, kind, index, name, detail, app = null, window = null]) => ({
     id, kind, name, detail, app, window,
-    has_audio: id === "fake-cam-1",
+    has_audio: id === "fake-cam-1" || kind === "screen",
     modes: kind !== "camera" ? [] : [
       [3840, 2160, [30, 25, 24]], [1920, 1440, [30]], [1920, 1080, [60, 30, 25, 24]],
       [1080, 1920, [30]], [1280, 720, [60, 30]], [640, 480, [30]],
@@ -226,7 +226,7 @@
       else p.inputs.push({ kind: d.kind, device_id: id, device_name: d.name, name: null, on: true });
       return view();
     },
-    set_camera_audio: ({ id, audio }) => {
+    set_audio: ({ id, audio }) => {
       const p = profiles[active];
       const d = devices.find((x) => x.id === id);
       let input = p.inputs.find((i) => i.device_id === id);

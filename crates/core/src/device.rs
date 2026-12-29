@@ -95,7 +95,8 @@ pub struct DeviceInfo {
     /// if it has one (e.g. most USB webcams, an iPhone via Continuity).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub camera_mic: Option<String>,
-    /// Cameras only: also record the camera's microphone into its video file.
+    /// Also record sound into the video file: a camera's own microphone, or
+    /// what a screen's applications play. See [`DeviceInfo::records_audio`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub record_audio: bool,
     /// Cameras only: the resolutions and frame rates it offers, best first.
@@ -105,8 +106,8 @@ pub struct DeviceInfo {
     /// camera can, otherwise its best).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub video_mode: Option<VideoMode>,
-    /// Screens only: set when this records an application ("Safari", all its
-    /// windows) or one of its windows, rather than a whole display.
+    /// Screens only: set when this records an application ("Safari", its
+    /// front window) or one of its windows, rather than a whole display.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app: Option<String>,
     /// Screens only: the title of the one window this records, if any.
@@ -176,9 +177,19 @@ impl DeviceInfo {
         }
     }
 
-    /// Will this camera's own microphone be recorded into its video file?
-    pub fn records_camera_audio(&self) -> bool {
-        self.kind == DeviceKind::Camera && self.record_audio && self.camera_mic.is_some()
+    /// Can sound be recorded into this device's video file? Cameras need a
+    /// microphone of their own; screens always can.
+    pub fn can_record_audio(&self) -> bool {
+        match self.kind {
+            DeviceKind::Camera => self.camera_mic.is_some(),
+            DeviceKind::Screen => true,
+            DeviceKind::Microphone => false,
+        }
+    }
+
+    /// Will sound be recorded into this device's video file?
+    pub fn records_audio(&self) -> bool {
+        self.record_audio && self.can_record_audio()
     }
 
     /// Builder-style helper to attach [`DeviceInfo::nickname`]. Blank names

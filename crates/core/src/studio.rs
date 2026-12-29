@@ -412,19 +412,16 @@ pub fn default_output_root() -> PathBuf {
     }
 }
 
-/// Same device, opened the same way (so an open one can be reused). A
-/// camera whose audio or mode changed is opened again.
+/// Same device, opened the same way (so an open one can be reused). One
+/// whose audio or mode changed is opened again.
 fn same_setup(a: &DeviceInfo, b: &DeviceInfo) -> bool {
-    a.id == b.id
-        && a.kind == b.kind
-        && a.records_camera_audio() == b.records_camera_audio()
-        && a.video_mode == b.video_mode
+    a.id == b.id && a.kind == b.kind && a.records_audio() == b.records_audio() && a.video_mode == b.video_mode
 }
 
 /// The permissions needed to open `device`: a camera recording its own
 /// microphone needs microphone permission too.
 fn needs_permission(device: &DeviceInfo) -> Vec<DeviceKind> {
-    if device.records_camera_audio() {
+    if device.kind == DeviceKind::Camera && device.records_audio() {
         vec![device.kind, DeviceKind::Microphone]
     } else {
         vec![device.kind]
@@ -560,6 +557,20 @@ mod tests {
         studio.select(&cam).unwrap();
         assert_eq!(log.count("open"), 2, "audio changed: opened again");
         assert_eq!(log.count("close"), 1);
+    }
+
+    #[test]
+    fn only_camera_audio_needs_the_microphone_permission() {
+        let mut devices = FakeBackend::demo().devices().unwrap();
+        for d in &mut devices {
+            d.record_audio = true;
+            d.camera_mic = (d.kind == DeviceKind::Camera).then(|| "mic".into());
+            let expected = match d.kind {
+                DeviceKind::Camera => vec![DeviceKind::Camera, DeviceKind::Microphone],
+                kind => vec![kind],
+            };
+            assert_eq!(needs_permission(d), expected);
+        }
     }
 
     #[test]

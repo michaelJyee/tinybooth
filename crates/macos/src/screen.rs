@@ -698,7 +698,10 @@ impl Take {
             config.setPreservesAspectRatio(true);
             config.setMinimumFrameInterval(CMTime::new(1, FPS));
             config.setShowsCursor(true);
-            config.setCapturesAudio(false);
+            // For an application or window that's the sound of the whole
+            // application; for a display, everything the Mac plays.
+            config.setCapturesAudio(device.records_audio());
+            config.setExcludesCurrentProcessAudio(true);
             config.setQueueDepth(6);
 
             let rec_config = SCRecordingOutputConfiguration::new();
