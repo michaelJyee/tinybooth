@@ -12,34 +12,78 @@ chrome="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 [ -x "$chrome" ] || { echo "needs Google Chrome" >&2; exit 1; }
 
 ui=$("$root/tools/preview-ui.sh")
-# Transitions stand still in these renders (level meters would stay empty).
-echo '* { transition: none !important; }' >> "$(dirname "$ui")/style.css"
+# Transitions stand still in these renders (level meters would stay empty),
+# and blinking dots would be caught half faded.
+echo '*, *::before { transition: none !important; animation: none !important; }' >> "$(dirname "$ui")/style.css"
 mkdir -p "$images"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-# shot NAME WIDTH HEIGHT STATE: one window, STATE being the preview's #options.
-shot() {
-  cat > "$work/$1.html" <<HTML
-<!doctype html>
-<style>
-html, body { margin: 0; background: transparent; }
-.window { position: absolute; left: 40px; top: 30px; width: $2px; height: $3px;
-  border-radius: 12px; overflow: hidden;
-  box-shadow: 0 0 0 1px rgba(128,128,128,.35), 0 12px 32px rgba(0,0,0,.28); }
-iframe { width: 100%; height: 100%; border: 0; display: block; }
-i { position: absolute; top: 22px; width: 14px; height: 14px; border-radius: 50%; }
-</style>
-<div class="window"><iframe src="file://$ui#$4"></iframe>
-<i style="left:20px;background:#ff5f57"></i><i style="left:43px;background:#febc2e"></i><i style="left:66px;background:#28c840"></i></div>
-HTML
+# render NAME WIDTH HEIGHT: $work/NAME.html to docs/images/NAME.png, at 2x.
+render() {
   "$chrome" --headless=new --user-data-dir="$work/profile-$1" --disable-gpu --hide-scrollbars \
     --allow-file-access-from-files --default-background-color=00000000 \
-    --force-device-scale-factor=2 --window-size=$(($2 + 80)),$(($3 + 90)) --virtual-time-budget=45000 \
+    --force-device-scale-factor=2 --window-size="$2,$3" --virtual-time-budget=60000 \
     --screenshot="$images/$1.png" "file://$work/$1.html" >/dev/null 2>&1
   [ -s "$images/$1.png" ] || { echo "couldn't make $1.png" >&2; exit 1; }
 }
 
-shot recording 700 700 "podcast&record"
-shot add-screen 700 800 "podcast&addscreen-pick&dark"
+cat > "$work/window.css" <<'CSS'
+html, body { margin: 0; background: transparent; font-family: -apple-system, sans-serif; }
+.window { position: absolute; border-radius: 12px; overflow: hidden;
+  box-shadow: 0 0 0 1px rgba(128,128,128,.35), 0 12px 32px rgba(0,0,0,.28); }
+iframe { width: 100%; height: 100%; border: 0; display: block; }
+i { position: absolute; top: 22px; left: 20px; width: 14px; height: 14px; border-radius: 50%;
+  background: #ff5f57; box-shadow: 23px 0 #febc2e, 46px 0 #28c840; }
+CSS
+
+# The recording, and the folder of files it makes.
+cat > "$work/recording.html" <<HTML
+<!doctype html>
+<meta charset="utf-8">
+<link rel="stylesheet" href="window.css">
+<style>
+.stage { position: absolute; inset: 0; border-radius: 20px; overflow: hidden;
+  background: radial-gradient(circle at 85% 10%, #ff9d6c 0, transparent 50%),
+    radial-gradient(circle at 10% 95%, #2f6fe0 0, transparent 55%), linear-gradient(135deg, #5b4bc4, #b8508f); }
+.window { box-shadow: 0 0 0 1px rgba(255,255,255,.14), 0 24px 60px rgba(0,0,0,.45); }
+.folder { background: #232326; color: #f2f2f4; }
+.folder h2 { margin: 0; padding: 19px 0 17px 92px; font-size: 15px; line-height: 20px; border-bottom: 1px solid #36363b; }
+.files { display: grid; grid-template-columns: 1fr 1fr; gap: 20px 18px; padding: 22px; }
+.file { text-align: center; font-size: 13px; }
+.pic { height: 104px; margin-bottom: 8px; border-radius: 8px; overflow: hidden; background: #303036;
+  display: flex; align-items: center; justify-content: center; gap: 3px; }
+.pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.pic b { width: 4px; border-radius: 2px; background: #32d74b; }
+.pic pre { margin: 0; font: 11px/1.5 ui-monospace, Menlo, monospace; text-align: left; color: #b9b9c2; }
+</style>
+<div class="stage">
+  <div class="window" style="left:44px;top:44px;width:660px;height:852px">
+    <iframe src="file://$ui#podcast&hero&record&dark"></iframe><i></i></div>
+  <div class="window folder" style="left:740px;top:208px;width:396px;height:524px">
+    <i></i><h2>2026-12-28_14-30-05</h2><div class="files" id="files"></div></div>
+</div>
+<script src="file://$(dirname "$ui")/scenes.js"></script>
+<script>
+const video = (kind, label) => '<img src="' + previewScene({ kind, label, app: null }) + '">';
+const sound = (seed) => Array.from({ length: 19 }, (_, i) =>
+  '<b style="height:' + Math.round(10 + 58 * Math.abs(Math.sin(i * 1.7 + seed) * Math.sin(i * 0.45 + seed))) + 'px"></b>').join("");
+document.getElementById("files").innerHTML = [
+  ["cam0-host.mov", video("camera", "cam0")], ["cam1-guest.mov", video("camera", "cam1")],
+  ["mic0-host.wav", sound(1)], ["mic1-guest.wav", sound(2.4)],
+  ["screen0-slides.mov", video("screen", "screen0")],
+  ["session.json", '<pre>{ "tracks": [\n  { "label": "cam0",\n    "start_offset_ms":\n      412.7 }, …</pre>'],
+].map(([name, pic]) => '<div class="file"><div class="pic">' + pic + '</div>' + name + '</div>').join("");
+</script>
+HTML
+render recording 1180 940
+
+# Picking screens, in light mode.
+cat > "$work/add-screen.html" <<HTML
+<!doctype html>
+<link rel="stylesheet" href="window.css">
+<div class="window" style="left:40px;top:30px;width:700px;height:800px">
+  <iframe src="file://$ui#podcast&addscreen-pick"></iframe><i></i></div>
+HTML
+render add-screen 780 890
 echo "made screenshots in docs/images"

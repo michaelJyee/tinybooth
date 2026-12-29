@@ -5,6 +5,8 @@
 //   #select=fake-cam-0,fake-mic-1   pre-select devices (in the "Default" profile)
 //   #podcast                        start in a "Podcast" profile with named inputs
 //                                   and one unplugged camera
+//   #hero                           with #podcast: also records a screen, and nothing
+//                                   hiccups (for the README picture)
 //   #delete                         record, stop, then press "Delete take"
 //   #add                            open the "Add Camera" menu
 //   #noperm                         macOS hasn't allowed screen recording
@@ -75,6 +77,10 @@
         { kind: "camera", device_id: "gone", device_name: "Old Webcam", name: "Wide shot", on: false },
       ],
     };
+    if (opts.has("hero")) {
+      profiles.Podcast.inputs[1].audio = false;
+      profiles.Podcast.inputs.push(input("fake-screen-0", "Slides"));
+    }
     profiles["Screen tutorial"] = { name: "Screen tutorial", folder: "/Users/you/Movies/Tutorials", inputs: [] };
     active = "Podcast";
   }
@@ -106,7 +112,7 @@
   function health(d) {
     const recording = session && session.ids.includes(d.id);
     // fake-cam-1 hiccups for 2 s out of every 12 while recording (for the sparklines).
-    const hiccup = recording && d.id === "fake-cam-1" && (Date.now() / 1000) % 12 < 2;
+    const hiccup = recording && !opts.has("hero") && d.id === "fake-cam-1" && (Date.now() / 1000) % 12 < 2;
     const level = d.id === "fake-cam-2" ? "struggling" : d.id === "fake-mic-2" ? "dropping"
       : hiccup ? "dropping" : "good";
     const expected = d.kind === "camera" ? 30 : d.kind === "microphone" ? 48000 : null;

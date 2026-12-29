@@ -143,7 +143,7 @@ window.previewScene = (() => {
       : app === "Safari" ? safari(0, 0, 320, 180)
       : app === "zoom.us" ? call(t)
       : device.kind === "screen"
-        ? (index % 2 ? desktop(keynote(42, 18, 236, 138), "#3d5a98", "#8d5fa8")
+        ? (index % 2 === 0 ? desktop(keynote(42, 18, 236, 138), "#3d5a98", "#8d5fa8")
           : desktop(notes(20, 24, 160, 122) + safari(128, 40, 172, 112), "#e08e6d", "#6b7fc4"))
         : [hostRoom, guestRoom, wideRoom][index % 3](t);
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 320 180">${picture}</svg>`;

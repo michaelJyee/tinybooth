@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/recording.png" width="600" alt="Tinybooth recording two cameras and two microphones, with a live preview, level meter and health light for each">
+  <img src="docs/images/recording.png" alt="Tinybooth recording two cameras, two microphones and a screen, next to the folder of separate files it makes">
 </p>
 
 A free, open-source recorder for podcasts, interviews and screen tutorials.
@@ -66,7 +66,7 @@ and uninstalling, or download the zip from
 - **A command line too:** `tinybooth record cam mic`.
 
 <p align="center">
-  <img src="docs/images/add-screen.png" width="600" alt="The Add screen capture dialog in dark mode, with an external display and Safari selected">
+  <img src="docs/images/add-screen.png" width="600" alt="The Add screen capture dialog, with an external display and Safari selected">
 </p>
 
 ## Learn more
