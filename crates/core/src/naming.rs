@@ -3,7 +3,7 @@
 //! A recording produces a folder like:
 //!
 //! ```text
-//! take_1/                       (see `settings` for other names)
+//! recording_1/                  (see `settings` for other names)
 //!   cam0-built-in-camera.mov
 //!   cam1-usb-camera-a.mov
 //!   mic0-built-in-microphone.wav
@@ -11,11 +11,8 @@
 //!   session.json
 //! ```
 
-use std::fmt::Display;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-
-use chrono::{DateTime, TimeZone};
 
 use crate::device::DeviceInfo;
 use crate::error::{Error, Result};
@@ -56,15 +53,6 @@ pub fn track_file_name(device: &DeviceInfo) -> String {
     )
 }
 
-/// Folder name for a session that started at `time`: `2026-12-28_14-30-05`.
-/// Sorts chronologically and contains no characters Windows dislikes.
-pub fn session_dir_name<Tz: TimeZone>(time: &DateTime<Tz>) -> String
-where
-    Tz::Offset: Display,
-{
-    time.format("%Y-%m-%d_%H-%M-%S").to_string()
-}
-
 /// Create `root/name`, or `root/name-2`, `root/name-3`, ... if it already
 /// exists. Never reuses an existing folder, so recordings are never mixed.
 pub fn create_unique_dir(root: &Path, name: &str) -> Result<PathBuf> {
@@ -91,7 +79,6 @@ pub fn create_unique_dir(root: &Path, name: &str) -> Result<PathBuf> {
 mod tests {
     use super::*;
     use crate::device::DeviceKind;
-    use chrono::{FixedOffset, Utc};
 
     #[test]
     fn slug_simplifies_names() {
@@ -136,17 +123,6 @@ mod tests {
 
         let mic = DeviceInfo::new("id", DeviceKind::Microphone, "Rode NT-USB");
         assert_eq!(track_file_name(&mic), "mic0-rode-nt-usb.wav");
-    }
-
-    #[test]
-    fn session_dir_name_is_sortable_and_portable() {
-        let t = FixedOffset::east_opt(3600)
-            .unwrap()
-            .with_ymd_and_hms(2026, 12, 28, 9, 5, 7)
-            .unwrap();
-        assert_eq!(session_dir_name(&t), "2026-12-28_09-05-07");
-        let utc = Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap();
-        assert_eq!(session_dir_name(&utc), "2026-01-02_03-04-05");
     }
 
     #[test]

@@ -50,7 +50,7 @@ and uninstalling, or download the zip from
 3. Press it again to stop. Your files are ready:
 
 ```
-~/Movies/Podcast/take_1/
+~/Movies/Podcast/recording_1/
   cam0-host.mov
   cam1-guest.mov
   mic0-host.wav

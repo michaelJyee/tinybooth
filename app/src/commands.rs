@@ -360,25 +360,20 @@ pub fn settings_state(settings: &SettingsStore, store: &ProfileStore) -> CmdResu
     let folder_names = settings.load().folder_names;
     let root = store.active().map_err(err)?.output_root();
     Ok(SettingsView {
-        next_folder: folder_names.next_now(&root),
+        next_folder: folder_names.next(&root),
         folder_names,
     })
 }
 
-/// Name the folders of the next recordings `word_1`, `word_2`, … or, if not
-/// `numbered`, by date and time.
+/// Name the folders of the next recordings `word_1`, `word_2`, …
 pub fn set_folder_names(
     studio: &Studio,
     settings: &SettingsStore,
     store: &ProfileStore,
-    numbered: bool,
     word: &str,
 ) -> CmdResult<SettingsView> {
     let mut all = settings.load();
-    all.folder_names = FolderNames {
-        numbered,
-        ..FolderNames::numbered(word)
-    };
+    all.folder_names = FolderNames::new(word);
     settings.save(&all).map_err(err)?;
     studio.set_folder_names(all.folder_names);
     settings_state(settings, store)
@@ -580,17 +575,18 @@ mod tests {
             path.file_name().unwrap().to_str().unwrap().to_string()
         };
 
-        assert_eq!(settings_state(&settings, &store).unwrap().next_folder, "take_1");
-        assert_eq!([record(), record()], ["take_1", "take_2"]);
+        let first = settings_state(&settings, &store).unwrap();
+        assert_eq!(first.next_folder, "recording_1");
+        assert_eq!([record(), record()], ["recording_1", "recording_2"]);
 
-        let view = set_folder_names(&studio, &settings, &store, true, "session").unwrap();
-        assert_eq!(view.next_folder, "session_1");
-        assert_eq!(record(), "session_1");
-        assert_eq!(settings.load().folder_names, FolderNames::numbered("session"));
+        let view = set_folder_names(&studio, &settings, &store, "episode").unwrap();
+        assert_eq!(view.next_folder, "episode_1");
+        assert_eq!(record(), "episode_1");
+        assert_eq!(settings.load().folder_names, FolderNames::new("episode"));
 
-        set_folder_names(&studio, &settings, &store, false, "session").unwrap();
-        assert!(record().starts_with("20"), "date and time");
-        assert_eq!(settings.load().folder_names.word, "session", "the word is kept");
+        // Emptied: back to "recording".
+        set_folder_names(&studio, &settings, &store, "").unwrap();
+        assert_eq!(record(), "recording_3");
     }
 
     #[test]

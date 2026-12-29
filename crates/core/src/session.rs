@@ -112,7 +112,7 @@ pub fn begin(
         return Err((Error::NothingSelected, sources));
     }
     let started_wall = Local::now();
-    let dir = match naming::create_unique_dir(root, &folder_names.next(root, &started_wall)) {
+    let dir = match naming::create_unique_dir(root, &folder_names.next(root)) {
         Ok(dir) => dir,
         Err(e) => return Err((e, sources)),
     };

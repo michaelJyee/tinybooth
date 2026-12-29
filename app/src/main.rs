@@ -281,12 +281,11 @@ async fn set_folder_names(
     studio: State<'_, SharedStudio>,
     profiles: State<'_, SharedProfiles>,
     settings: State<'_, SettingsStore>,
-    numbered: bool,
     word: String,
 ) -> CmdResult<SettingsView> {
     let settings = settings.inner().clone();
     with_profiles(&studio, &profiles, move |s, p| {
-        commands::set_folder_names(s, &settings, p, numbered, &word)
+        commands::set_folder_names(s, &settings, p, &word)
     })
     .await
 }

@@ -117,13 +117,13 @@ command line. You can back them up or copy them to another Mac.
 
 ### Settings
 
-Open **Tinybooth → Settings…** in the menu bar (or press **⌘,**) to choose how
-each recording's folder is named: `take_1`, `take_2`, …; `session_1`, …; a
-word of your own (`episode_1`); or the date and time (`2026-12-28_14-30-05`).
-Numbers count up from the highest one already in the folder you save to. The
-date and time of every recording is in its `session.json` either way.
+Each recording gets its own folder: `recording_1`, `recording_2`, … To use
+another word, open **Tinybooth → Settings…** in the menu bar (or press **⌘,**)
+and type it: `episode` gives `episode_1`, `episode_2`, … Leave it empty to go
+back to `recording`. Numbers count up from the highest one already in the
+folder you save to. The date and time are in each recording's `session.json`.
 
-The choice applies to every profile and to the command line. It's kept in
+The name applies to every profile and to the command line. It's kept in
 `~/Library/Application Support/Tinybooth/settings.json`.
 
 ### The health light
@@ -223,7 +223,7 @@ meter for each microphone. Press
   ✓ cam0-insta360-link-2.mov     1920x1080 · H.264        starts +412 ms
   ✓ mic0-shure-mv7.wav           48 kHz · 1 ch · 2537.1 s starts +21 ms
   …
-Saved to ~/Movies/Tinybooth/take_1
+Saved to ~/Movies/Tinybooth/recording_1
 ```
 
 Sources can be written as `cam:0` or `cam0`, `cam` / `cam:all` for every

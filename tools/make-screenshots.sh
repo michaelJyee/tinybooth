@@ -61,7 +61,7 @@ cat > "$work/recording.html" <<HTML
   <div class="window" style="left:44px;top:44px;width:660px;height:852px">
     <iframe src="file://$ui#podcast&hero&record&dark&fast=8"></iframe><i></i></div>
   <div class="window folder" style="left:740px;top:208px;width:396px;height:524px">
-    <i></i><h2>take_1</h2><div class="files" id="files"></div></div>
+    <i></i><h2>recording_1</h2><div class="files" id="files"></div></div>
 </div>
 <script src="file://$(dirname "$ui")/scenes.js"></script>
 <script>

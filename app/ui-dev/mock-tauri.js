@@ -143,10 +143,10 @@
     };
   }
 
-  let folderNames = { numbered: true, word: "take" };
+  let folderNames = { word: "" };
   const settingsView = () => ({
     folder_names: folderNames,
-    next_folder: folderNames.numbered ? `${folderNames.word}_1` : "2026-12-28_14-30-05",
+    next_folder: `${folderNames.word || "recording"}_1`,
   });
 
   const commands = {
@@ -261,12 +261,12 @@
       }
       armed = ids;
       session = { ids, started: Date.now() };
-      return "/Users/you/Movies/Tinybooth/take_1";
+      return "/Users/you/Movies/Tinybooth/recording_1";
     },
     status: () => ({
       recording: !!session,
       busy: false,
-      dir: session ? `${profiles[active].folder}/take_1` : null,
+      dir: session ? `${profiles[active].folder}/recording_1` : null,
       elapsed_ms: session ? elapsed() : 0,
       tracks: devices.filter((d) => armed.includes(d.id)).map((d) => {
         if (d.kind !== "microphone" && previews) seq[d.id] = (seq[d.id] || 0) + 1;
@@ -281,7 +281,7 @@
     stop_recording: () => {
       const chosen = devices.filter((d) => session.ids.includes(d.id));
       const report = {
-        dir: `${profiles[active].folder}/take_1`,
+        dir: `${profiles[active].folder}/recording_1`,
         duration_ms: elapsed(),
         problems: [],
         tracks: chosen.map((d) => ({
@@ -302,7 +302,7 @@
       return report;
     },
     settings_state: () => settingsView(),
-    set_folder_names: ({ numbered, word }) => { folderNames = { numbered, word: word || "take" }; return settingsView(); },
+    set_folder_names: ({ word }) => { folderNames = { word }; return settingsView(); },
     reveal: () => null,
     delete_take: () => null,
   };

@@ -522,7 +522,7 @@ function deviceRow(d) {
 }
 
 // Where a switched-on input's file goes. Each recording gets a new folder
-// (take_1, take_2, …: see Settings), shown as "…" here.
+// (recording_1, recording_2, …: see Settings), shown as "…" here.
 function savePath(d) {
   const file = inputFor(d)?.file;
   if (!file || !state.profile) return "";
@@ -1675,16 +1675,7 @@ async function revealLast() {
 // --------------------------------------------------------------- settings --
 // Opened from the menu bar (see `menu_bar` in main.rs).
 
-const FOLDER_WORDS = ["take", "session"]; // the ready-made choices
-
 let settingsFocus = null; // what had the focus before
-
-function showSettings({ folder_names: names, next_folder: next }) {
-  const choice = !names.numbered ? "date" : FOLDER_WORDS.includes(names.word) ? names.word : "custom";
-  document.querySelector(`[name=folder-names][value=${choice}]`).checked = true;
-  $("settings-word").value = choice === "custom" ? names.word : "";
-  $("settings-next").textContent = next;
-}
 
 async function openSettings() {
   // One window at a time; a question or a result needs an answer first.
@@ -1693,13 +1684,15 @@ async function openSettings() {
   closeAddMenu();
   closeScreenSheet();
   try {
-    showSettings(await invoke("settings_state"));
+    const view = await invoke("settings_state");
+    $("settings-word").value = view.folder_names.word;
+    $("settings-next").textContent = view.next_folder;
   } catch (e) {
     return showError(e);
   }
   settingsFocus = document.activeElement;
   $("settings").hidden = false;
-  document.querySelector("[name=folder-names]:checked").focus();
+  $("settings-word").select();
 }
 
 function closeSettings() {
@@ -1708,15 +1701,12 @@ function closeSettings() {
   settingsFocus?.focus?.();
 }
 
-/// A choice was made, or the custom word typed in: save it.
-async function saveFolderNames() {
-  const choice = document.querySelector("[name=folder-names]:checked").value;
-  const field = $("settings-word");
-  const word = choice === "custom" ? field.value.trim() || field.placeholder : FOLDER_WORDS.includes(choice) ? choice : "";
-  await queue(async () => {
+/// Saves as you type. Left empty, folders are called recording_1, recording_2, …
+function saveFolderNames() {
+  const word = $("settings-word").value;
+  queue(async () => {
     try {
-      const view = await invoke("set_folder_names", { numbered: choice !== "date", word });
-      $("settings-next").textContent = view.next_folder; // the choice itself stays as clicked
+      $("settings-next").textContent = (await invoke("set_folder_names", { word })).next_folder;
     } catch (e) {
       closeSettings(); // the error banner is behind it
       showError(e);
@@ -1767,14 +1757,9 @@ async function init() {
   tauri.event?.listen("open-settings", openSettings);
   $("settings-close").addEventListener("click", closeSettings);
   $("settings-done").addEventListener("click", closeSettings);
-  $("settings-names").addEventListener("change", (e) => {
-    if (e.target.value === "custom") $("settings-word").focus();
-    saveFolderNames();
-  });
-  // Typing your own word also picks that choice.
-  $("settings-word").addEventListener("input", () => {
-    document.querySelector("[name=folder-names][value=custom]").checked = true;
-    saveFolderNames();
+  $("settings-word").addEventListener("input", saveFolderNames);
+  $("settings-word").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") closeSettings();
   });
   $("result-close").addEventListener("click", closeResult);
   $("result-done").addEventListener("click", closeResult);
