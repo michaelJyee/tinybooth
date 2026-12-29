@@ -142,6 +142,38 @@ impl DeviceInfo {
     }
 }
 
+/// The id of the camera's own microphone among `mics` (id, name), if any.
+///
+/// In order of preference:
+/// 1. the same hardware by name (see [`same_hardware`]);
+/// 2. the Mac's FaceTime camera and its built-in microphone (`built_in_mic`
+///    is that microphone's id);
+/// 3. a maker's virtual camera ("Insta360 Virtual Camera", made by the
+///    Insta360 app from a real one) and that maker's microphone, if exactly
+///    one is connected.
+pub fn camera_mic(camera: &str, mics: &[(String, String)], built_in_mic: &str) -> Option<String> {
+    let id = |pos: Option<usize>| pos.map(|p| mics[p].0.clone());
+    if let Some(found) = id(mics.iter().position(|(_, name)| same_hardware(camera, name))) {
+        return Some(found);
+    }
+    if camera.starts_with("FaceTime") {
+        if let Some(found) = id(mics.iter().position(|(mic_id, _)| mic_id == built_in_mic)) {
+            return Some(found);
+        }
+    }
+    let lower = camera.to_lowercase();
+    let maker = lower.split_whitespace().next()?;
+    if lower.split_whitespace().any(|w| w == "virtual") {
+        let same_maker: Vec<usize> = (0..mics.len())
+            .filter(|&p| mics[p].1.to_lowercase().split_whitespace().next() == Some(maker))
+            .collect();
+        if let [only] = same_maker[..] {
+            return id(Some(only));
+        }
+    }
+    None
+}
+
 /// Does the microphone named `mic` belong to the camera named `camera`?
 ///
 /// macOS lists a webcam's built-in mic as a separate device, usually under
@@ -251,5 +283,37 @@ mod tests {
             !same_hardware("Camera", "Microphone"),
             "generic names never match"
         );
+    }
+
+    #[test]
+    fn finds_each_cameras_own_microphone() {
+        let mics: Vec<(String, String)> = [
+            ("usb-insta", "Insta360 Link 2"),
+            ("BuiltInMicrophoneDevice", "MacBook Pro Microphone"),
+            ("shure", "Shure MV7+"),
+            ("phone", "Sam\u{2019}s iPhone Microphone"),
+        ]
+        .iter()
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .collect();
+        let find = |camera: &str| camera_mic(camera, &mics, "BuiltInMicrophoneDevice");
+        assert_eq!(find("Insta360 Link 2").as_deref(), Some("usb-insta"));
+        assert_eq!(
+            find("Insta360 Virtual Camera").as_deref(),
+            Some("usb-insta"),
+            "the maker's mic"
+        );
+        assert_eq!(
+            find("FaceTime HD Camera").as_deref(),
+            Some("BuiltInMicrophoneDevice")
+        );
+        assert_eq!(find("Sam's iPhone Camera").as_deref(), Some("phone"));
+        assert_eq!(find("OBS Virtual Camera"), None, "no OBS microphone");
+        assert_eq!(find("Logitech BRIO"), None);
+
+        // Two microphones from the same maker: don't guess.
+        let mut two = mics.clone();
+        two.push(("usb-insta-2".into(), "Insta360 Link".into()));
+        assert_eq!(camera_mic("Insta360 Virtual Camera", &two, ""), None);
     }
 }

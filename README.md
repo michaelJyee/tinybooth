@@ -128,7 +128,10 @@ click **×**.
 own microphone. For those, a switched-on camera shows **Record audio from
 this camera**: tick it to record that microphone's sound into the camera's
 video file. It's off by default, as you usually record a better microphone
-separately. A camera with no microphone of its own doesn't show the box.
+separately. A camera with no microphone of its own doesn't show the box. A
+maker's virtual camera (such as **Insta360 Virtual Camera**, made by the
+Insta360 Link Controller app) uses that maker's microphone, if exactly one is
+plugged in.
 
 ### Profiles
 

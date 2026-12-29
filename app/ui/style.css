@@ -477,15 +477,31 @@ body.recording .live-dot { display: block; }
 .add-input:hover, .add-input[aria-expanded="true"] { color: var(--text); border-color: var(--muted); }
 .add-input svg { width: 11px; height: 11px; stroke: currentColor; stroke-width: 1.6; fill: none; }
 body.recording .add-row, body.recording .add-input { display: none; }
-.add-menu { min-width: 240px; max-height: 60vh; overflow-y: auto; }
+.add-menu { min-width: 260px; overflow-y: auto; padding: 4px; }
+/* One section per kind, separated by a line and some space. */
+.menu-group { padding: 4px 0; }
+.menu-group + .menu-group { border-top: 1px solid var(--line); margin-top: 2px; padding-top: 8px; }
 .menu-heading {
-  padding: 6px 8px 2px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px 6px;
   font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.05em;
   text-transform: uppercase;
   color: var(--muted);
 }
+.menu-heading svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.3;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.add-menu .menu-group button { padding-left: 28px; }
 .add-menu button { gap: 8px; }
 .menu-main { overflow: hidden; text-overflow: ellipsis; }
 .menu-detail { margin-left: auto; font-size: 11px; color: var(--muted); flex: none; }

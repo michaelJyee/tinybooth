@@ -60,6 +60,13 @@ const state = {
 
 const $ = (id) => document.getElementById(id);
 
+// Small line icons for the "Add input" menu's sections.
+const KIND_ICONS = {
+  camera: `<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="4" width="9" height="8" rx="1.5"/><path d="M10.5 7l4-2v6l-4-2"/></svg>`,
+  microphone: `<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="1.5" width="5" height="8.5" rx="2.5"/><path d="M3 8a5 5 0 0 0 10 0M8 13v1.5"/></svg>`,
+  screen: `<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="9" rx="1.5"/><path d="M5.5 14.5h5M8 11.5v3"/></svg>`,
+};
+
 // ---------------------------------------------------------------- storage --
 
 function load(key, fallback) {
@@ -550,21 +557,35 @@ function openAddMenu(anchorButton) {
   const groups = KINDS.map(({ kind, title }) => {
     const devices = addableDevices().filter((d) => d.kind === kind);
     if (devices.length === 0) return "";
-    return `<div class="menu-heading">${title}</div>` + devices.map((d) => `
+    const items = devices.map((d) => `
       <button role="menuitem" data-add="${escapeHtml(d.id)}">
         <span class="menu-main">${escapeHtml(d.name)}</span>
         <span class="menu-detail">${escapeHtml(d.detail || "")}</span>
       </button>`).join("");
+    return `
+      <div class="menu-group" role="group" aria-label="${title}">
+        <div class="menu-heading">${KIND_ICONS[kind]}<span>${title}</span></div>
+        ${items}
+      </div>`;
   }).join("");
   menu.innerHTML = groups || `<div class="menu-note">Every connected device is already added.</div>`;
   anchorButton.scrollIntoView({ block: "nearest" });
+  menu.style.maxHeight = "";
   menu.hidden = false;
-  // Below the button if it fits, otherwise above it.
+  // Below the button if it fits, else above; if neither fits, on the roomier
+  // side, scrolling inside.
   const anchor = anchorButton.getBoundingClientRect();
+  const gap = 6;
+  const margin = 10;
+  const below = window.innerHeight - anchor.bottom - gap - margin;
+  const above = anchor.top - gap - margin;
   const height = menu.offsetHeight;
-  const below = anchor.bottom + 6 + height <= window.innerHeight - 8;
-  menu.style.top = `${below ? anchor.bottom + 6 : Math.max(8, anchor.top - 6 - height)}px`;
-  menu.style.left = `${Math.min(anchor.left, window.innerWidth - menu.offsetWidth - 8)}px`;
+  const downwards = height <= below || (height > above && below >= above);
+  const room = downwards ? below : above;
+  if (height > room) menu.style.maxHeight = `${room}px`;
+  const shown = Math.min(height, room);
+  menu.style.top = `${downwards ? anchor.bottom + gap : anchor.top - gap - shown}px`;
+  menu.style.left = `${Math.max(margin, Math.min(anchor.left, window.innerWidth - menu.offsetWidth - margin))}px`;
   anchorButton.setAttribute("aria-expanded", "true");
 }
 

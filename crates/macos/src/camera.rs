@@ -97,14 +97,7 @@ pub fn list() -> Vec<DeviceInfo> {
                 .with_detail(format!("{}x{}", dims.width, dims.height))
             })
             .map(|mut camera| {
-                camera.camera_mic = mics
-                    .iter()
-                    .find(|(id, name)| {
-                        tinybooth_core::device::same_hardware(&camera.name, name)
-                            // The Mac's own camera and microphone belong together.
-                            || (camera.name.starts_with("FaceTime") && id == BUILT_IN_MIC)
-                    })
-                    .map(|(id, _)| id.clone());
+                camera.camera_mic = tinybooth_core::device::camera_mic(&camera.name, &mics, BUILT_IN_MIC);
                 camera
             })
             .collect()
