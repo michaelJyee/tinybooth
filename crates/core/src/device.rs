@@ -26,6 +26,11 @@ impl DeviceKind {
         }
     }
 
+    /// Whether switched-on devices of this kind show a small picture preview.
+    pub fn has_preview(self) -> bool {
+        matches!(self, DeviceKind::Camera | DeviceKind::Screen)
+    }
+
     /// Plural, human-friendly heading: `Cameras`, `Microphones`, `Screens`.
     pub fn heading(self) -> &'static str {
         match self {

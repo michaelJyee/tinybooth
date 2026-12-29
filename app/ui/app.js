@@ -481,8 +481,13 @@ function deviceRow(d) {
        </span>`
     : escapeHtml(d.detail || "");
   const url = state.previewUrl[d.id];
-  const preview = on && d.kind === "camera" && state.previews
-    ? `<div class="preview ${url ? "" : "waiting"}"><img data-preview="${escapeHtml(d.id)}" alt="" ${url ? `src="${url}"` : ""}></div>`
+  // Previews are a few images a second (screens: one), not the full frame
+  // rate being recorded; the note under each says so.
+  const preview = on && (d.kind === "camera" || d.kind === "screen") && state.previews
+    ? `<figure class="preview-box">
+         <div class="preview ${d.kind} ${url ? "" : "waiting"}"><img data-preview="${escapeHtml(d.id)}" alt="" ${url ? `src="${url}"` : ""}></div>
+         <figcaption class="preview-note" title="The preview updates less often than the recording. The file has the full frame rate.">Preview · lower frame rate</figcaption>
+       </figure>`
     : "";
   // Only the switch turns a device on or off; the rest of the row is inert.
   return `
@@ -664,7 +669,7 @@ function render() {
     const missing = missingInputs(kind);
     const anyOn = devices.some(isOn);
     const rows = devices.map(deviceRow).join("") + missing.map(missingRow).join("");
-    const previews = kind === "camera" && anyOn
+    const previews = (kind === "camera" || kind === "screen") && anyOn
       ? `<button class="link small" data-action="previews">${state.previews ? "Hide previews" : "Show previews"}</button>`
       : "";
     return `

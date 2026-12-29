@@ -669,12 +669,15 @@ mod tests {
     }
 
     #[test]
-    fn previews_only_for_switched_on_cameras_when_enabled() {
+    fn previews_only_for_switched_on_cameras_and_screens_when_enabled() {
         let studio = Studio::new(Box::new(FakeBackend::demo())).with_previews(true);
-        studio.select(&ids(&studio, &["cam1", "mic0"])).unwrap();
+        studio
+            .select(&ids(&studio, &["cam1", "mic0", "screen0"]))
+            .unwrap();
         let status = studio.status();
         assert!(status.tracks[0].preview_seq.is_some(), "camera has a preview");
         assert!(status.tracks[1].preview_seq.is_none(), "microphone doesn't");
+        assert!(status.tracks[2].preview_seq.is_some(), "screen has a preview");
         let jpeg = studio.preview("fake-cam-1").unwrap().jpeg;
         assert_eq!(&jpeg[..2], &[0xFF, 0xD8]);
         assert!(studio.preview("fake-cam-0").is_none(), "switched-off camera");

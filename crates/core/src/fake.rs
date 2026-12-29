@@ -194,7 +194,7 @@ impl Backend for FakeBackend {
             return Err(Error::device(device, "device is busy (injected failure)"));
         }
         let previews = PreviewSlot::new();
-        if ctx.previews && device.kind == DeviceKind::Camera {
+        if ctx.previews && device.kind.has_preview() {
             publish_test_card(&previews, device.index);
         }
         let is = |id: &Option<String>| id.as_deref() == Some(device.id.as_str());
@@ -336,7 +336,7 @@ impl Source for FakeSource {
 
     fn set_previews(&self, on: bool) {
         self.previews.set_enabled(on);
-        if on && self.device.kind == DeviceKind::Camera {
+        if on && self.device.kind.has_preview() {
             publish_test_card(&self.previews, self.device.index);
         }
     }

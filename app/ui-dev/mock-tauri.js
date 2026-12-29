@@ -89,7 +89,7 @@
     canvas.width = 320;
     canvas.height = 180;
     const g = canvas.getContext("2d");
-    const [r, gr, b] = COLORS[device.label.slice(3) % COLORS.length];
+    const [r, gr, b] = COLORS[(Number(device.label.replace(/\D/g, "")) + (device.kind === "screen" ? 2 : 0)) % COLORS.length];
     const t = Date.now() / 1000;
     const grad = g.createLinearGradient(0, 0, 320, 180);
     grad.addColorStop(0, `rgb(${r},${gr},${b})`);
@@ -137,7 +137,7 @@
     set_previews: ({ on }) => { previews = on; return null; },
     preview: ({ id }) => {
       const d = devices.find((x) => x.id === id);
-      return previews && d && d.kind === "camera" && armed.includes(id) ? testCard(d) : null;
+      return previews && d && d.kind !== "microphone" && armed.includes(id) ? testCard(d) : null;
     },
     profiles_state: () => view(),
     switch_profile: ({ name }) => { active = name; return view(); },
@@ -234,12 +234,12 @@
       busy: false,
       elapsed_ms: session ? Date.now() - session.started : 0,
       tracks: devices.filter((d) => armed.includes(d.id)).map((d) => {
-        if (d.kind === "camera" && previews) seq[d.id] = (seq[d.id] || 0) + 1;
+        if (d.kind !== "microphone" && previews) seq[d.id] = (seq[d.id] || 0) + 1;
         return {
           id: d.id, label: d.label, kind: d.kind, name: d.name,
           meter: d.kind === "microphone" ? 0.35 + Math.random() * 0.4 : null,
           health: health(d),
-          preview_seq: d.kind === "camera" && previews ? seq[d.id] : null,
+          preview_seq: d.kind !== "microphone" && previews ? seq[d.id] : null,
         };
       }),
     }),

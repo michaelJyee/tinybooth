@@ -339,7 +339,7 @@ fn pts(sample: &CMSampleBuffer) -> Option<Duration> {
 }
 
 /// Turn a (small, BGRA) video frame into a JPEG preview.
-fn publish_preview(sample: &CMSampleBuffer, slot: &PreviewSlot) {
+pub(crate) fn publish_preview(sample: &CMSampleBuffer, slot: &PreviewSlot) {
     // SAFETY: the pixel buffer is locked while we read it, and the slice
     // covers exactly the locked rows.
     unsafe {

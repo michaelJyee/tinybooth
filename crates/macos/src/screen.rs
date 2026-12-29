@@ -9,13 +9,18 @@
 //! `tinybooth devices` always shows your screens. Recording needs the
 //! "Screen & System Audio Recording" permission and macOS 15 or newer.
 //!
-//! Switching a screen on only checks that it can be captured; the capture
-//! stream itself is built when recording starts (a screen has no preview).
-//! Its health light shows the bit rate written to disk and any error.
+//! Switching a screen on checks that it can be captured; the capture stream
+//! itself is built when recording starts. Its health light shows the bit
+//! rate written to disk and any error.
+//!
+//! Previews are small screenshots (`SCScreenshotManager`), about one a
+//! second (one every two seconds while recording): enough to see what's on
+//! the screen without the cost of a second video stream.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use block2::RcBlock;
 use objc2::rc::Retained;
@@ -26,18 +31,19 @@ use objc2_core_graphics::{
     CGDirectDisplayID, CGDisplayCopyDisplayMode, CGDisplayIsBuiltin, CGDisplayMode, CGGetActiveDisplayList,
     CGMainDisplayID,
 };
-use objc2_core_media::CMTime;
+use objc2_core_media::{CMSampleBuffer, CMTime};
 use objc2_foundation::{NSArray, NSError, NSObject, NSObjectProtocol, NSString, NSURL};
 use objc2_screen_capture_kit::{
     SCContentFilter, SCDisplay, SCRecordingOutput, SCRecordingOutputConfiguration, SCRecordingOutputDelegate,
-    SCShareableContent, SCStream, SCStreamConfiguration,
+    SCScreenshotManager, SCShareableContent, SCStream, SCStreamConfiguration,
 };
 use tinybooth_core::{
     DeviceInfo, DeviceKind, Error, HealthMeter, PreviewSlot, RecordContext, Result, SharedClock, Source,
-    TrackStats,
+    TrackStats, preview::preview_size,
 };
 
 use crate::actor::{self, Capture};
+use crate::camera::publish_preview;
 use crate::util::{AssertSend, RecState, describe};
 
 const FPS: i32 = 30;
@@ -56,6 +62,10 @@ pub(crate) fn fit_within((w, h): (usize, usize), (max_w, max_h): (usize, usize))
     (even(w as f64 * scale), even(h as f64 * scale))
 }
 const TIMEOUT: Duration = Duration::from_secs(15);
+/// How often a preview screenshot is taken while idle…
+const PREVIEW_EVERY_IDLE: Duration = Duration::from_secs(1);
+/// …and while recording (the recording comes first).
+const PREVIEW_EVERY_RECORDING: Duration = Duration::from_secs(2);
 
 /// Connected displays, main display first.
 pub fn list() -> Vec<DeviceInfo> {
@@ -107,19 +117,23 @@ pub fn open(device: &DeviceInfo, ctx: &RecordContext) -> Result<Box<dyn Source>>
         .parse()
         .map_err(|_| Error::device(device, "invalid display id"))?;
     let health = HealthMeter::new(ctx.clock.clone());
+    let preview = PreviewSlot::new();
+    preview.set_enabled(ctx.previews);
     let device_for_thread = device.clone();
     let clock = ctx.clock.clone();
     let meter = health.clone();
-    let source = actor::spawn(device, health, PreviewSlot::new(), move || {
+    let slot = preview.clone();
+    let source = actor::spawn(device, health, preview, move || {
         // Fails early (when switched on) if permission is missing or the
         // display is gone, rather than when recording starts.
-        find_display(display_id).map_err(|e| Error::device(&device_for_thread, e))?;
+        let display = find_display(display_id).map_err(|e| Error::device(&device_for_thread, e))?;
         Ok(ScreenCapture {
             device: device_for_thread,
             display_id,
             clock,
             health: meter,
             take: None,
+            preview: ScreenPreview::new(&display, display_id, slot),
         })
     })?;
     Ok(Box::new(source))
@@ -210,6 +224,84 @@ struct ScreenCapture {
     clock: SharedClock,
     health: HealthMeter,
     take: Option<Take>,
+    preview: ScreenPreview,
+}
+
+/// Small screenshots of one display for its preview.
+struct ScreenPreview {
+    slot: PreviewSlot,
+    filter: Retained<SCContentFilter>,
+    config: Retained<SCStreamConfiguration>,
+    /// A screenshot has been asked for and hasn't arrived yet.
+    pending: Arc<AtomicBool>,
+    last: Option<Instant>,
+}
+
+impl ScreenPreview {
+    fn new(display: &SCDisplay, display_id: CGDirectDisplayID, slot: PreviewSlot) -> Self {
+        let (w, h) = pixel_size(display_id).unwrap_or((1920, 1080));
+        let (pw, ph) = preview_size(w as u32, h as u32);
+        // SAFETY: plain object setup on the actor thread.
+        unsafe {
+            let filter = SCContentFilter::initWithDisplay_excludingWindows(
+                SCContentFilter::alloc(),
+                display,
+                &NSArray::new(),
+            );
+            let config = SCStreamConfiguration::new();
+            config.setWidth(pw as usize);
+            config.setHeight(ph as usize);
+            config.setShowsCursor(true);
+            config.setCapturesAudio(false);
+            // 'BGRA': what the JPEG encoder takes.
+            config.setPixelFormat(u32::from_be_bytes(*b"BGRA"));
+            ScreenPreview {
+                slot,
+                filter,
+                config,
+                pending: Arc::new(AtomicBool::new(false)),
+                last: None,
+            }
+        }
+    }
+
+    /// Take a screenshot if previews are on and the last one is old enough.
+    /// It arrives (and is published) on another thread.
+    fn tick(&mut self, recording: bool) {
+        let every = if recording {
+            PREVIEW_EVERY_RECORDING
+        } else {
+            PREVIEW_EVERY_IDLE
+        };
+        if !self.slot.is_enabled()
+            || self.pending.load(Ordering::Relaxed)
+            || self.last.is_some_and(|t| t.elapsed() < every)
+        {
+            return;
+        }
+        self.last = Some(Instant::now());
+        self.pending.store(true, Ordering::Relaxed);
+        let slot = self.slot.clone();
+        let pending = self.pending.clone();
+        let handler = RcBlock::new(move |sample: *mut CMSampleBuffer, _error: *mut NSError| {
+            // SAFETY: ScreenCaptureKit passes a valid (or null) sample buffer.
+            if let Some(sample) = unsafe { sample.as_ref() }
+                && slot.is_enabled()
+            {
+                publish_preview(sample, &slot);
+            }
+            pending.store(false, Ordering::Relaxed);
+        });
+        // SAFETY: filter and config live on this thread; the block is copied
+        // by ScreenCaptureKit and called once.
+        unsafe {
+            SCScreenshotManager::captureSampleBufferWithFilter_configuration_completionHandler(
+                &self.filter,
+                &self.config,
+                Some(&handler),
+            );
+        }
+    }
 }
 
 /// One screen recording in progress.
@@ -327,6 +419,7 @@ impl Capture for ScreenCapture {
     }
 
     fn tick(&mut self) {
+        self.preview.tick(self.take.is_some());
         let Some(take) = &self.take else { return };
         if let Ok(meta) = std::fs::metadata(&take.path) {
             self.health.set_bytes(meta.len());
@@ -358,6 +451,20 @@ mod tests {
         assert_eq!(fit_within((7680, 2160), MAX_SIZE), (3840, 1080), "ultrawide");
         assert_eq!(fit_within((1921, 1081), (1920, 1080)).0 % 2, 0, "always even");
         assert_eq!(fit_within((0, 0), MAX_SIZE), MAX_SIZE);
+    }
+
+    #[test]
+    #[ignore = "needs a display and Screen Recording permission"]
+    fn previews_the_screen() {
+        let Some(screen) = list().into_iter().next() else {
+            return;
+        };
+        let ctx = RecordContext::new(Arc::new(tinybooth_core::MonotonicClock::new())).with_previews(true);
+        let source = open(&screen, &ctx).unwrap();
+        std::thread::sleep(Duration::from_secs(3));
+        let preview = source.preview().expect("a preview within 3 s");
+        assert_eq!(&preview.jpeg[..2], &[0xFF, 0xD8], "a JPEG");
+        assert_eq!(preview.width, 320);
     }
 
     #[test]

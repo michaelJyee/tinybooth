@@ -369,10 +369,23 @@ body.recording .row.missing { display: none; }
   flex: none;
 }
 
-/* Small camera preview (only for switched-on cameras), right of the name. */
+/* Small preview of a switched-on camera or screen, right of the name, with
+   a thin note under it. */
+.preview-box { flex: none; width: 144px; margin: 0; }
+.preview-note {
+  margin-top: 3px;
+  font-size: 9.5px;
+  font-weight: 300;
+  letter-spacing: 0.01em;
+  color: var(--muted);
+  opacity: 0.75;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .preview {
-  flex: none;
-  width: 144px;
+  width: 100%;
   aspect-ratio: 16 / 9;
   border-radius: 8px;
   overflow: hidden;
@@ -385,8 +398,10 @@ body.recording .row.missing { display: none; }
   object-fit: cover;
 }
 .preview.waiting img { visibility: hidden; }
+/* A screen is shown whole (its shape rarely matches the box). */
+.preview.screen img { object-fit: contain; }
 .preview.waiting { animation: pulse 1.6s ease-in-out infinite; }
-@media (max-width: 400px) { .preview { width: 104px; } }
+@media (max-width: 400px) { .preview-box { width: 104px; } }
 .mode-select { max-width: 100%; }
 
 .link.small {
@@ -400,6 +415,8 @@ body.recording .row.missing { display: none; }
   font: 11px ui-monospace, SFMono-Regular, Menlo, monospace;
   color: var(--muted);
   flex: none;
+  min-width: 7ch; /* "screen0": keeps previews lined up across sections */
+  text-align: right;
 }
 
 /* The toggle switch: a real checkbox, visually replaced. */
