@@ -87,6 +87,36 @@ h1 {
 
 .top-text { min-width: 0; }
 
+/* Recording time, top right. Quiet until recording, then red. */
+.top-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.timer {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 20px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+  color: var(--muted);
+  opacity: 0.6;
+}
+body.recording .timer { color: var(--accent); opacity: 1; }
+body.recording .timer::before {
+  content: "";
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: blink 1.2s ease-in-out infinite;
+}
+body.recording #refresh { display: none; }
+@keyframes blink { 50% { opacity: 0.25; } }
+
 /* "Podcast ▾  saves to ~/Movies/Podcast" */
 .profile-line {
   display: flex;
@@ -621,39 +651,43 @@ body.recording .remove { display: none; }
   background: var(--bg);
 }
 
+/* Red pill: white dot + "Record"; while recording, white square + "Stop Recording". */
 .record {
-  width: 52px;
-  height: 52px;
-  border-radius: 50%;
-  border: 3px solid var(--line);
-  display: grid;
-  place-items: center;
+  display: flex;
+  align-items: center;
+  gap: 10px;
   flex: none;
-  transition: border-color 0.15s, transform 0.1s;
-}
-.record:not(:disabled):hover { border-color: var(--muted); }
-.record:not(:disabled):active { transform: scale(0.95); }
-.record:disabled { cursor: default; opacity: 0.45; }
-.record-glyph {
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
+  height: 48px;
+  padding: 0 22px 0 18px;
+  border-radius: 24px;
   background: var(--accent);
+  color: #fff;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  box-shadow: 0 2px 8px rgba(255, 59, 48, 0.3);
+  transition: filter 0.15s, transform 0.1s, box-shadow 0.15s;
+}
+.record:not(:disabled):hover { filter: brightness(1.08); box-shadow: 0 3px 14px rgba(255, 59, 48, 0.4); }
+.record:not(:disabled):active { transform: scale(0.97); }
+.record:disabled { cursor: default; opacity: 0.4; box-shadow: none; }
+.record-glyph {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  border-radius: 50%;
+  background: #fff;
   transition: border-radius 0.2s, width 0.2s, height 0.2s;
 }
 body.recording .record-glyph {
-  width: 20px;
-  height: 20px;
-  border-radius: 5px;
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
 }
-body.busy .record-glyph { opacity: 0.5; }
+body.busy .record-glyph { opacity: 0.6; }
 
-.dock-main {
-  font-size: 15px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-.dock-sub { color: var(--muted); font-size: 12px; }
+.dock-sub { color: var(--muted); font-size: 12px; min-width: 0; }
 
 /* Rows with a preview are tall: keep the switch and tag at the top. */
 .row:has(.preview) { align-items: flex-start; }

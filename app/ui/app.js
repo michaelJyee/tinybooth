@@ -887,21 +887,30 @@ function updateDock() {
   document.body.classList.toggle("recording", state.recording);
   document.body.classList.toggle("busy", state.busy);
   record.disabled = state.busy || (!state.recording && n === 0);
-  record.setAttribute("aria-label", state.recording ? "Stop recording" : "Start recording");
   $("refresh").disabled = state.recording;
   $("folder").disabled = state.recording;
   $("profile-button").disabled = state.recording || state.busy;
 
-  if (state.recording) {
-    $("dock-sub").textContent = `Recording ${plural(n, "source")}`;
-  } else if (state.busy) {
-    $("dock-main").textContent = "Finishing files…";
-    $("dock-sub").textContent = "Almost done";
+  // Busy means starting (not yet recording) or stopping (still recording).
+  const starting = state.busy && !state.recording;
+  const stopping = state.busy && state.recording;
+  $("record-label").textContent = starting
+    ? "Starting…"
+    : stopping
+      ? "Finishing…"
+      : state.recording
+        ? "Stop Recording"
+        : "Record";
+
+  if (starting) {
+    $("dock-sub").textContent = "Opening devices";
+  } else if (stopping) {
+    $("dock-sub").textContent = "Finishing files…";
+  } else if (state.recording) {
+    $("dock-sub").textContent = `Saving ${plural(n, "source")}, each to its own file`;
   } else if (n === 0) {
-    $("dock-main").textContent = "Select sources";
-    $("dock-sub").textContent = "Each one is saved to its own file";
+    $("dock-sub").textContent = "Turn on an input to record";
   } else {
-    $("dock-main").textContent = "Record";
     $("dock-sub").textContent = missingOn
       ? `${plural(missingOn, "input")} not connected`
       : `${plural(n, "source")} → ${n === 1 ? "1 file" : n + " files"}`;
@@ -919,16 +928,14 @@ async function start() {
   if (selectedDevices().length === 0) return;
   state.busy = true;
   $("saved").hidden = true;
-  $("dock-main").textContent = "Starting…";
-  $("dock-sub").textContent = "Opening devices";
   updateDock();
   try {
     await state.chain; // let earlier profile changes land first
     await invoke("start_recording");
     state.history = {}; // each take's sparklines start empty
     state.recording = true;
+    $("timer").textContent = clock(0);
     render(); // adds the sparklines
-    $("dock-main").textContent = clock(0);
     ensurePolling();
   } catch (e) {
     showError(e);
@@ -971,7 +978,7 @@ async function pollStatus() {
   try {
     const status = await invoke("status");
     if (status.busy) return; // devices are being opened; ask again shortly
-    if (status.recording && state.recording) $("dock-main").textContent = clock(status.elapsed_ms);
+    if (status.recording && state.recording) $("timer").textContent = clock(status.elapsed_ms);
     state.tracks = {};
     for (const track of status.tracks) state.tracks[track.id] = track;
     if (status.recording && state.recording) recordHistory(status.tracks);
