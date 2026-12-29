@@ -92,6 +92,29 @@ function save(key, value) {
   }
 }
 
+// ------------------------------------------------------------- appearance --
+
+// Until the switch is clicked the app follows the Mac's light/dark setting;
+// after that it stays as chosen ("light" or "dark").
+const macDark = window.matchMedia("(prefers-color-scheme: dark)");
+
+function applyTheme(choice) {
+  if (choice === "light" || choice === "dark") document.documentElement.dataset.theme = choice;
+  else delete document.documentElement.dataset.theme;
+  const dark = choice === "dark" || (choice !== "light" && macDark.matches);
+  const toggle = $("theme");
+  toggle.setAttribute("aria-checked", String(dark));
+  toggle.title = dark ? "Switch to light mode" : "Switch to dark mode";
+  // The window itself too (its edges and title bar); null = follow the Mac.
+  tauri?.window?.getCurrentWindow?.().setTheme(choice === "light" || choice === "dark" ? choice : null).catch(() => {});
+}
+
+function toggleTheme() {
+  const next = $("theme").getAttribute("aria-checked") === "true" ? "light" : "dark";
+  save("theme", next);
+  applyTheme(next);
+}
+
 // ---------------------------------------------------------------- helpers --
 
 function escapeHtml(text) {
@@ -104,6 +127,42 @@ function clock(ms) {
   const s = Math.floor(ms / 1000);
   const pad = (n) => String(n).padStart(2, "0");
   return `${pad(Math.floor(s / 3600))}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}`;
+}
+
+// ------------------------------------------------------------------ timer --
+
+// The header timer, 00:00:00. Status polls only come a few times a second,
+// so while recording it counts on from the latest elapsed time the recorder
+// reported (never going backwards); the seconds tick over on time.
+const timer = { ms: 0, at: 0, shown: 0, frame: 0 };
+
+function showTimer(ms) {
+  timer.shown = ms;
+  const text = clock(ms);
+  if ($("timer").textContent !== text) $("timer").textContent = text;
+}
+
+function startTimer() {
+  Object.assign(timer, { ms: 0, at: performance.now() });
+  showTimer(0);
+  cancelAnimationFrame(timer.frame);
+  const tick = () => {
+    if (!state.recording) return;
+    showTimer(Math.max(timer.shown, timer.ms + performance.now() - timer.at));
+    timer.frame = requestAnimationFrame(tick);
+  };
+  timer.frame = requestAnimationFrame(tick);
+}
+
+/// The recorder's own elapsed time: count on from there.
+function syncTimer(ms) {
+  Object.assign(timer, { ms, at: performance.now() });
+}
+
+/// Back to zero once recording stops (the "Saved" note gives the length).
+function stopTimer() {
+  cancelAnimationFrame(timer.frame);
+  showTimer(0);
 }
 
 function tildePath(path) {
@@ -355,21 +414,41 @@ function ask({ title, text = "", value = "", placeholder = "", ok = "OK", danger
 
 // ---------------------------------------------------------------- devices --
 
+// Devices are looked for again when the window comes to the front (say,
+// back from System Settings) and every few seconds while idle, so a camera
+// or microphone plugged in shows up by itself.
+const DEVICE_CHECK_EVERY_MS = 3000;
+let checkingDevices = false;
+
 async function refreshDevices() {
-  if (state.recording) return;
-  const button = $("refresh");
-  button.classList.add("spinning");
+  if (state.recording || state.busy || checkingDevices) return;
+  checkingDevices = true;
   try {
-    state.devices = await invoke("list_devices");
+    const devices = await invoke("list_devices");
     // Coming back from System Settings: the permissions may have changed too.
-    state.permissions = await invoke("permissions");
+    const permissions = await invoke("permissions");
+    const changed = JSON.stringify(devices) !== JSON.stringify(state.devices)
+      || JSON.stringify(permissions) !== JSON.stringify(state.permissions);
+    if (!changed || state.recording) return;
+    state.devices = devices;
+    state.permissions = permissions;
     // Which inputs are connected may have changed: ask for the profile again.
     await queue(async () => applyProfile(await invoke("profiles_state")));
-  } catch (e) {
-    showError(e);
+  } catch {
+    /* tried again shortly */
   } finally {
-    button.classList.remove("spinning");
+    checkingDevices = false;
   }
+}
+
+/// The periodic check, skipped while it would get in the way: recording,
+/// typing a name, or a menu or dialog open (redrawing would close them).
+function checkDevicesNow() {
+  const inTheWay = document.hidden
+    || document.querySelector(".name-edit")
+    || !$("add-menu").hidden || !$("profile-menu").hidden
+    || !$("dialog").hidden || !$("screen-sheet").hidden;
+  if (!inTheWay) refreshDevices();
 }
 
 // "30 fps · 8.1 Mb/s · 2 drops" — what a switched-on device is doing.
@@ -686,19 +765,21 @@ function render() {
   // button adds more. Every section shows (empty ones say so) except while
   // recording, when only the ones recording do.
   const added = state.devices.filter((d) => inputFor(d));
+  // One "Hide previews" for all of them, in the header, while any camera or
+  // screen is on.
+  const previewsButton = $("previews-toggle");
+  previewsButton.hidden = !added.some((d) => d.kind !== "microphone" && isOn(d));
+  previewsButton.textContent = state.previews ? "Hide previews" : "Show previews";
   main.innerHTML = KINDS.map(({ kind, title, add, none }) => {
     const devices = added.filter((d) => d.kind === kind);
     const missing = missingInputs(kind);
     const anyOn = devices.some(isOn);
     const rows = devices.map(deviceRow).join("") + missing.map(missingRow).join("");
-    const previews = (kind === "camera" || kind === "screen") && anyOn
-      ? `<button class="link small" data-action="previews">${state.previews ? "Hide previews" : "Show previews"}</button>`
-      : "";
     return `
       <section class="group ${anyOn ? "" : "idle-only"}">
         <h2>
           <span class="group-title">${KIND_ICONS[kind]}<span>${title}</span></span>
-          <span class="group-actions">${previews}${addButton(kind, add)}</span>
+          <span class="group-actions">${addButton(kind, add)}</span>
         </h2>
         ${rows ? `<div class="card">${rows}</div>` : `<div class="group-empty">${none}</div>`}
       </section>`;
@@ -1026,7 +1107,6 @@ function onSourcesClick(event) {
   }
   const remove = target.closest("[data-remove]");
   if (remove) return removeInput(remove.dataset.kind, remove.dataset.remove);
-  if (target.closest("[data-action=previews]")) return togglePreviews();
   const rename = target.closest("[data-rename]");
   if (rename) {
     if (state.recording) return;
@@ -1102,7 +1182,6 @@ function updateDock() {
   document.body.classList.toggle("recording", state.recording);
   document.body.classList.toggle("busy", state.busy);
   record.disabled = state.busy || (!state.recording && n === 0);
-  $("refresh").disabled = state.recording;
   $("folder").disabled = state.recording;
   $("profile-button").disabled = state.recording || state.busy;
 
@@ -1149,7 +1228,7 @@ async function start() {
     await invoke("start_recording");
     state.history = {}; // each take's sparklines start empty
     state.recording = true;
-    $("timer").textContent = clock(0);
+    startTimer();
     render(); // adds the sparklines
     ensurePolling();
   } catch (e) {
@@ -1167,10 +1246,12 @@ async function stop() {
     const report = await invoke("stop_recording");
     state.recording = false;
     state.recordingDir = null;
+    stopTimer();
     showSaved(report);
   } catch (e) {
     state.recording = false;
     state.recordingDir = null;
+    stopTimer();
     showError(e);
   } finally {
     state.busy = false;
@@ -1195,7 +1276,7 @@ async function pollStatus() {
   try {
     const status = await invoke("status");
     if (status.busy) return; // devices are being opened; ask again shortly
-    if (status.recording && state.recording) $("timer").textContent = clock(status.elapsed_ms);
+    if (status.recording && state.recording) syncTimer(status.elapsed_ms);
     if (status.recording && state.recording && status.dir && status.dir !== state.recordingDir) {
       // Now the folder exists: show it in place of "…".
       state.recordingDir = status.dir;
@@ -1320,6 +1401,7 @@ async function revealLast() {
 // ------------------------------------------------------------------ setup --
 
 async function init() {
+  applyTheme(load("theme", "auto"));
   const sources = $("sources");
   sources.addEventListener("change", onToggle);
   sources.addEventListener("click", onSourcesClick);
@@ -1330,6 +1412,10 @@ async function init() {
     if (editor) finishRename(editor, true);
   });
   $("record").addEventListener("click", toggleRecording);
+  $("theme").addEventListener("click", toggleTheme);
+  $("previews-toggle").addEventListener("click", togglePreviews);
+  // Following the Mac: keep the switch in step when its setting changes.
+  macDark.addEventListener("change", () => applyTheme(load("theme", "auto")));
   $("screen-sheet").addEventListener("click", onSheetClick);
   $("screen-sheet").addEventListener("change", onSheetChange);
   $("sheet-close").addEventListener("click", closeScreenSheet);
@@ -1339,7 +1425,6 @@ async function init() {
     sheet.query = e.target.value;
     renderSheet();
   });
-  $("refresh").addEventListener("click", refreshDevices);
   $("folder").addEventListener("click", chooseFolder);
   $("profile-button").addEventListener("click", (e) => {
     e.stopPropagation();
@@ -1373,7 +1458,8 @@ async function init() {
     }
   });
   // Devices may have been plugged in while the window was in the background.
-  window.addEventListener("focus", refreshDevices);
+  window.addEventListener("focus", checkDevicesNow);
+  setInterval(checkDevicesNow, DEVICE_CHECK_EVERY_MS);
 
   if (!state.previews) invoke("set_previews", { on: false }).catch(() => {});
   try {

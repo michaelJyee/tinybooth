@@ -15,8 +15,10 @@
   color-scheme: light;
 }
 
+/* Dark: when the Mac is in dark mode (unless Light was picked in the app),
+   or when Dark was picked. Keep the two blocks the same. */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: #161618;
     --surface: #1f1f22;
     --text: #f2f2f4;
@@ -31,6 +33,21 @@
     --shadow: none;
     color-scheme: dark;
   }
+}
+:root[data-theme="dark"] {
+  --bg: #161618;
+  --surface: #1f1f22;
+  --text: #f2f2f4;
+  --muted: #8e8e96;
+  --line: #2e2e33;
+  --accent: #ff453a;
+  --accent-soft: rgba(255, 69, 58, 0.16);
+  --select: #4d82e6;
+  --ok: #32d74b;
+  --warn: #ffd60a;
+  --meter-off: #34343a;
+  --shadow: none;
+  color-scheme: dark;
 }
 
 * { box-sizing: border-box; }
@@ -87,7 +104,7 @@ h1 {
   font-size: 20px;
   font-weight: 650;
   letter-spacing: -0.01em;
-  margin: 0 0 2px;
+  margin: 0 0 10px; /* room before the "Podcast ▾ saves to …" line */
 }
 .logo { width: 24px; height: 24px; flex: none; pointer-events: none; }
 .logo-live, body.recording .logo-still { display: none; }
@@ -98,10 +115,13 @@ body.recording .logo-live { display: block; }
 /* Recording time, top right. Quiet until recording, then red. */
 .top-right {
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  align-items: flex-end;
   gap: 6px;
   flex: none;
 }
+/* Level with the "Podcast ▾ saves to …" line. */
+.previews-toggle { line-height: 18px; }
 .timer {
   display: flex;
   align-items: center;
@@ -122,7 +142,6 @@ body.recording .timer::before {
   background: var(--accent);
   animation: blink 1.2s ease-in-out infinite;
 }
-body.recording #refresh { display: none; }
 @keyframes blink { 50% { opacity: 0.25; } }
 
 /* "Podcast ▾  saves to ~/Movies/Podcast" */
@@ -180,27 +199,6 @@ body.recording #refresh { display: none; }
 .folder:disabled { cursor: default; }
 .folder:disabled .folder-path { text-decoration: none; }
 
-.icon-button {
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
-  display: grid;
-  place-items: center;
-  color: var(--muted);
-}
-.icon-button:hover { background: var(--line); color: var(--text); }
-.icon-button:disabled { opacity: 0.35; background: none; }
-.icon-button svg {
-  width: 17px;
-  height: 17px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.7;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-.icon-button.spinning svg { animation: spin 0.8s linear infinite; }
-@keyframes spin { to { transform: rotate(360deg); } }
 
 /* Error banner ---------------------------------------------------------- */
 .banner {
@@ -1008,3 +1006,46 @@ body.busy .record-glyph { opacity: 0.6; }
 .sheet-icon { flex: none; width: 28px; height: 28px; object-fit: contain; }
 .sheet-display { display: grid; place-items: center; }
 .sheet-display svg { width: 16px; height: 16px; fill: none; stroke: #fff; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Light / dark switch in the title bar: its middle is level with the middle
+   of the window buttons (22px from the top, 14px tall), 20px from the right
+   like they are from the left. The sun and moon sit under the knob's two
+   resting places, so the free side shows what a click switches to. */
+.titlebar { position: relative; }
+.theme-toggle {
+  position: absolute;
+  top: 19px;
+  right: 20px;
+  width: 40px;
+  height: 20px;
+  padding: 0;
+  border-radius: 10px;
+  background: var(--line);
+  color: var(--muted);
+  transition: background 0.2s;
+}
+.theme-toggle svg {
+  position: absolute;
+  top: 4px;
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.2;
+  stroke-linecap: round;
+}
+.theme-sun { left: 5px; }
+.theme-moon { right: 5px; fill: currentColor !important; stroke: none !important; }
+.theme-knob {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  transition: transform 0.2s;
+}
+.theme-toggle[aria-checked="true"] .theme-knob { transform: translateX(20px); background: var(--text); }
+.theme-toggle:hover { color: var(--text); }

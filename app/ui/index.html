@@ -11,7 +11,14 @@
        (this strip, the header and the bottom bar) move the window; this
        needs the core:window:allow-start-dragging permission in
        capabilities/default.json. -->
-  <div class="titlebar" data-tauri-drag-region></div>
+  <div class="titlebar" data-tauri-drag-region>
+    <!-- Light / dark, level with the close / minimize / full-screen buttons. -->
+    <button class="theme-toggle" id="theme" role="switch" aria-checked="false" aria-label="Dark mode">
+      <svg class="theme-sun" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="2.2"/><path d="M6 .9v1.2M6 9.9v1.2M.9 6h1.2M9.9 6h1.2M2.4 2.4l.85.85M8.75 8.75l.85.85M2.4 9.6l.85-.85M8.75 3.25l.85-.85"/></svg>
+      <svg class="theme-moon" viewBox="0 0 12 12" aria-hidden="true"><path d="M9.9 7.6A4.2 4.2 0 0 1 4.4 2.1a4.2 4.2 0 1 0 5.5 5.5z"/></svg>
+      <span class="theme-knob"></span>
+    </button>
+  </div>
 
   <header class="top" data-tauri-drag-region>
     <div class="top-text" data-tauri-drag-region>
@@ -34,12 +41,10 @@
       </div>
     </div>
     <div class="top-right" data-tauri-drag-region>
-      <!-- Recording time: counts up from 00:00:00 when recording starts and
-           keeps the take's length after it stops. -->
+      <!-- Recording time: counts up from 00:00:00 while recording and
+           goes back to zero when it stops. -->
       <div class="timer" id="timer" role="timer" aria-label="Recording time" data-tauri-drag-region>00:00:00</div>
-      <button class="icon-button" id="refresh" title="Refresh devices" aria-label="Refresh devices">
-        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M15.6 7.5A6 6 0 1 0 16 11" /><path d="M16 3.5v4h-4" /></svg>
-      </button>
+      <button class="link small previews-toggle" id="previews-toggle" hidden>Hide previews</button>
     </div>
   </header>
 
