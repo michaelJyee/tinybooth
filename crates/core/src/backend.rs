@@ -108,6 +108,18 @@ pub trait Backend: Send + Sync {
     fn request_permission(&self, kind: DeviceKind) -> Permission {
         self.permission(kind)
     }
+
+    /// A small still picture (JPEG) of a screen, application or window, for
+    /// choosing what to add. `None` if the backend can't make one.
+    fn thumbnail(&self, _device: &DeviceInfo) -> Option<Vec<u8>> {
+        None
+    }
+
+    /// The icon (PNG) of the application a screen input records, if it
+    /// records one.
+    fn app_icon(&self, _device: &DeviceInfo) -> Option<Vec<u8>> {
+        None
+    }
 }
 
 /// One open device. Dropping it closes the device (finishing any file first).
@@ -216,6 +228,14 @@ impl Backend for CompositeBackend {
         self.for_kind(kind)
             .map(|b| b.request_permission(kind))
             .unwrap_or(Permission::Restricted)
+    }
+
+    fn thumbnail(&self, device: &DeviceInfo) -> Option<Vec<u8>> {
+        self.for_kind(device.kind).ok()?.thumbnail(device)
+    }
+
+    fn app_icon(&self, device: &DeviceInfo) -> Option<Vec<u8>> {
+        self.for_kind(device.kind).ok()?.app_icon(device)
     }
 }
 

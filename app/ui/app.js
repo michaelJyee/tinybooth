@@ -479,7 +479,7 @@ function deviceRow(d) {
          <span class="health-text">${escapeHtml(describeHealth(d, state.tracks[d.id]))}</span>
          ${sparkHtml(d)}
        </span>`
-    : escapeHtml(d.detail || "");
+    : escapeHtml(offDetail(d));
   const url = state.previewUrl[d.id];
   // Previews are a few images a second (screens: one), not the full frame
   // rate being recorded; the note under each says so.
@@ -501,6 +501,7 @@ function deviceRow(d) {
       <span class="row-text">
         <div class="row-name">${nameHtml(d)}</div>
         <div class="row-detail">${detail}</div>
+        ${on ? savePathHtml(d) : ""}
         ${permissionLine(d)}
         ${on ? modePicker(d) : ""}
         ${on ? audioCheck(d) : ""}
@@ -513,6 +514,27 @@ function deviceRow(d) {
       </button>
       <span class="tag">${escapeHtml(d.label)}</span>
     </div>`;
+}
+
+// Where a switched-on input's file goes. Each recording gets a new folder
+// named by its date and time: "…" until recording, then the real one.
+function savePath(d) {
+  const file = inputFor(d)?.file;
+  if (!file || !state.profile) return "";
+  const folder = state.recording && state.recordingDir ? state.recordingDir : `${state.profile.folder}/…`;
+  return `${tildePath(folder)}/${file}`;
+}
+
+/// A path that only wraps between folders, never inside a name.
+function pathHtml(path) {
+  return path.split("/").map((part, i, all) => `<span>${escapeHtml(part)}${i < all.length - 1 ? "/" : ""}</span>`).join("<wbr>");
+}
+
+function savePathHtml(d) {
+  const path = savePath(d);
+  if (!path) return "";
+  return `<div class="save-path" data-save-path="${escapeHtml(d.id)}"
+       title="Each recording gets its own folder, named by date and time.">${pathHtml(path)}</div>`;
 }
 
 // Inputs macOS hasn't given access to yet: a button to ask (or to open the
@@ -696,11 +718,209 @@ function render() {
 }
 
 function addButton(kind, label) {
-  return `<button class="add-input" data-action="add" data-kind="${kind}" aria-haspopup="menu">
+  return `<button class="add-input" data-action="add" data-kind="${kind}" aria-haspopup="${kind === "screen" ? "dialog" : "menu"}">
       <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 2v8M2 6h8" /></svg>${label}</button>`;
 }
 
 /** Connected devices that aren't in this profile yet. */
+/// What a switched-off row says under its name.
+function offDetail(d) {
+  if (d.window) return "Application window";
+  if (d.app) return "Application, all windows";
+  return d.detail || "";
+}
+
+// ------------------------------------------------- "Add screen capture" --
+
+const sheet = {
+  query: "",
+  // Picked card ids (displays and apps), in the order picked.
+  picked: [],
+  // app card id -> the input to add: the app's (all windows) or one window's.
+  windowOf: {},
+  // id -> data URL of a still picture (null: none could be made).
+  thumbs: {},
+  // app id -> data URL of its icon (null: none). Kept between openings.
+  icons: {},
+  lastFocus: null,
+};
+
+function openScreenSheet() {
+  if (state.recording || state.busy) return;
+  closeAddMenu();
+  Object.assign(sheet, { query: "", picked: [], windowOf: {}, thumbs: {}, lastFocus: document.activeElement });
+  $("sheet-search").value = "";
+  $("screen-sheet").hidden = false;
+  renderSheet();
+  $("sheet-search").focus();
+  // Which apps and windows are open changes all the time: list them afresh.
+  invoke("list_devices")
+    .then((devices) => {
+      state.devices = devices;
+      if (!$("screen-sheet").hidden) renderSheet();
+    })
+    .catch(() => {});
+}
+
+function closeScreenSheet() {
+  if ($("screen-sheet").hidden) return;
+  $("screen-sheet").hidden = true;
+  sheet.lastFocus?.focus?.();
+}
+
+/// The cards: displays, and applications (each once; windows are in its menu).
+function sheetCards() {
+  const screens = state.devices.filter((d) => d.kind === "screen");
+  const q = sheet.query.trim().toLowerCase();
+  const matches = (d) => !q || [d.name, d.detail, ...windowsOf(d).map((w) => w.window)]
+    .some((t) => (t || "").toLowerCase().includes(q));
+  return [
+    screens.filter((d) => !d.app && matches(d)),
+    screens.filter((d) => d.app && !d.window && matches(d)),
+  ];
+}
+
+/// An application's titled windows.
+function windowsOf(app) {
+  if (!app.app || app.window) return [];
+  const prefix = `${app.id.replace(/^app:/, "win:")}:`;
+  return state.devices.filter((d) => d.kind === "screen" && d.window && d.id.startsWith(prefix));
+}
+
+function isAdded(id) {
+  return state.profile?.inputs.some((i) => i.connected === id) ?? false;
+}
+
+function sheetCard(d) {
+  const added = isAdded(d.id);
+  const checked = sheet.picked.includes(d.id);
+  const thumb = sheet.thumbs[d.id];
+  const detail = (d.detail || "") + (added ? ", added" : "");
+  // The app's own icon; its first letter until (or unless) that loads.
+  const icon = sheet.icons[d.id];
+  // Displays: a monitor.
+  const letter = !d.app ? `<span class="sheet-letter sheet-display" aria-hidden="true">${KIND_ICONS.screen}</span>` : icon
+    ? `<img class="sheet-icon" src="${icon}" alt="">`
+    : `<span class="sheet-letter" data-icon-of="${escapeHtml(d.id)}" aria-hidden="true">${escapeHtml(d.name.trim()[0]?.toUpperCase() || "?")}</span>`;
+  // A picked app with several windows: all of them, or just one?
+  const windows = windowsOf(d);
+  const choose = checked && windows.length > 1
+    ? `<select class="sheet-window" data-window-of="${escapeHtml(d.id)}" aria-label="Which ${escapeHtml(d.name)} window to record">
+         <option value="${escapeHtml(d.id)}">All windows</option>
+         ${windows.map((w) => `<option value="${escapeHtml(w.id)}" ${sheet.windowOf[d.id] === w.id ? "selected" : ""} ${isAdded(w.id) ? "disabled" : ""}>${escapeHtml(w.window)}</option>`).join("")}
+       </select>`
+    : "";
+  return `<div class="sheet-card-wrap">
+      <button class="sheet-card" role="checkbox" aria-checked="${checked}" data-pick="${escapeHtml(d.id)}" ${added ? "disabled" : ""}>
+        <span class="sheet-thumb ${thumb === undefined ? "waiting" : ""}">${thumb ? `<img src="${thumb}" alt="">` : ""}</span>
+        <span class="sheet-card-foot">
+          ${letter}
+          <span class="sheet-card-text">
+            <span class="sheet-card-name">${escapeHtml(d.name)}</span>
+            <span class="sheet-card-detail">${escapeHtml(detail)}</span>
+          </span>
+          <span class="sheet-check" aria-hidden="true"><svg viewBox="0 0 10 10"><path d="M2 5.2l2 2 4-4.4" /></svg></span>
+        </span>
+      </button>
+      ${choose}
+    </div>`;
+}
+
+function renderSheet() {
+  const [displays, apps] = sheetCards();
+  const searching = sheet.query.trim() !== "";
+  const body = $("sheet-body");
+  const scroll = body.scrollTop;
+  const section = (title, cards, empty) => `<section>
+      <h3>${title}</h3>
+      ${cards.length ? `<div class="sheet-grid">${cards.map(sheetCard).join("")}</div>` : `<p class="sheet-hint">${empty}</p>`}
+    </section>`;
+  const noApps = state.permissions.screen === "granted"
+    ? "No applications with open windows."
+    : "Allow Screen Recording to see open applications.";
+  if (searching && !displays.length && !apps.length) {
+    body.innerHTML = `<div class="sheet-note"><strong>No matches</strong><span>An app has to be open to show up here.</span></div>`;
+  } else {
+    body.innerHTML = (displays.length || !searching ? section("Displays", displays, "No displays found.") : "")
+      + (apps.length || !searching ? section("Applications", apps, noApps) : "");
+  }
+  body.scrollTop = scroll;
+  const n = sheet.picked.length;
+  $("sheet-picked").textContent = n ? `${n} selected` : "Nothing selected";
+  $("sheet-add").disabled = n === 0;
+  $("sheet-add").textContent = n > 1 ? `Add ${n} sources` : "Add source";
+  loadIcons(apps);
+  loadThumbnails();
+}
+
+/// Fetch application icons (quick: no screenshots involved).
+function loadIcons(apps) {
+  for (const d of apps) {
+    if (d.id in sheet.icons) continue;
+    sheet.icons[d.id] = null;
+    invoke("app_icon", { id: d.id }).then((url) => {
+      if (!url) return;
+      sheet.icons[d.id] = url;
+      const tile = document.querySelector(`[data-icon-of="${CSS.escape(d.id)}"]`);
+      if (tile) tile.outerHTML = `<img class="sheet-icon" src="${url}" alt="">`;
+    }).catch(() => {});
+  }
+}
+
+/// Fetch missing thumbnails, one at a time (each is a screenshot).
+let thumbsLoading = false;
+async function loadThumbnails() {
+  if (thumbsLoading) return;
+  thumbsLoading = true;
+  try {
+    for (;;) {
+      if ($("screen-sheet").hidden) break;
+      const next = sheetCards().flat().find((d) => !(d.id in sheet.thumbs));
+      if (!next) break;
+      const url = await invoke("screen_thumbnail", { id: next.id }).catch(() => null);
+      sheet.thumbs[next.id] = url;
+      const box = document.querySelector(`[data-pick="${CSS.escape(next.id)}"] .sheet-thumb`);
+      if (box) {
+        box.classList.remove("waiting");
+        if (url) box.innerHTML = `<img src="${url}" alt="">`;
+      }
+    }
+  } finally {
+    thumbsLoading = false;
+  }
+}
+
+function onSheetClick(event) {
+  if (event.target === $("screen-sheet")) return closeScreenSheet();
+  const card = event.target.closest("[data-pick]");
+  if (!card || card.disabled) return;
+  const id = card.dataset.pick;
+  sheet.picked = sheet.picked.includes(id) ? sheet.picked.filter((x) => x !== id) : [...sheet.picked, id];
+  renderSheet();
+  document.querySelector(`[data-pick="${CSS.escape(id)}"]`)?.focus();
+}
+
+function onSheetChange(event) {
+  const select = event.target.closest("[data-window-of]");
+  if (select) sheet.windowOf[select.dataset.windowOf] = select.value;
+}
+
+function addPickedScreens() {
+  const ids = sheet.picked.map((id) => sheet.windowOf[id] || id).filter((id) => !isAdded(id));
+  closeScreenSheet();
+  for (const id of ids) {
+    const device = state.devices.find((d) => d.id === id);
+    if (!device) continue;
+    // Show it straight away (switched on); Rust's answer follows.
+    state.profile.inputs.push({
+      kind: device.kind, device_id: device.id, device_name: device.name,
+      name: null, on: true, audio: false, connected: device.id,
+    });
+    changeProfile("add_input", { id: device.id });
+  }
+  render();
+}
+
 function addableDevices() {
   return state.devices.filter((d) => !inputFor(d));
 }
@@ -799,6 +1019,7 @@ function onSourcesClick(event) {
   const add = target.closest("[data-action=add]");
   if (add) {
     event.stopPropagation();
+    if (add.dataset.kind === "screen") return openScreenSheet();
     if ($("add-menu").hidden) openAddMenu(add);
     else closeAddMenu();
     return;
@@ -945,9 +1166,11 @@ async function stop() {
   try {
     const report = await invoke("stop_recording");
     state.recording = false;
+    state.recordingDir = null;
     showSaved(report);
   } catch (e) {
     state.recording = false;
+    state.recordingDir = null;
     showError(e);
   } finally {
     state.busy = false;
@@ -973,6 +1196,14 @@ async function pollStatus() {
     const status = await invoke("status");
     if (status.busy) return; // devices are being opened; ask again shortly
     if (status.recording && state.recording) $("timer").textContent = clock(status.elapsed_ms);
+    if (status.recording && state.recording && status.dir && status.dir !== state.recordingDir) {
+      // Now the folder exists: show it in place of "…".
+      state.recordingDir = status.dir;
+      for (const el of document.querySelectorAll("[data-save-path]")) {
+        const device = state.devices.find((d) => d.id === el.dataset.savePath);
+        if (device) el.innerHTML = pathHtml(savePath(device));
+      }
+    }
     state.tracks = {};
     for (const track of status.tracks) state.tracks[track.id] = track;
     if (status.recording && state.recording) recordHistory(status.tracks);
@@ -1099,6 +1330,15 @@ async function init() {
     if (editor) finishRename(editor, true);
   });
   $("record").addEventListener("click", toggleRecording);
+  $("screen-sheet").addEventListener("click", onSheetClick);
+  $("screen-sheet").addEventListener("change", onSheetChange);
+  $("sheet-close").addEventListener("click", closeScreenSheet);
+  $("sheet-cancel").addEventListener("click", closeScreenSheet);
+  $("sheet-add").addEventListener("click", addPickedScreens);
+  $("sheet-search").addEventListener("input", (e) => {
+    sheet.query = e.target.value;
+    renderSheet();
+  });
   $("refresh").addEventListener("click", refreshDevices);
   $("folder").addEventListener("click", chooseFolder);
   $("profile-button").addEventListener("click", (e) => {
@@ -1123,9 +1363,11 @@ async function init() {
     if (e.key === "Escape") {
       closeMenu();
       closeAddMenu();
+      closeScreenSheet();
     }
-    const typing = e.target instanceof HTMLButtonElement || e.target instanceof HTMLInputElement;
-    if (e.code === "Space" && !typing && $("dialog").hidden) {
+    const typing = e.target instanceof HTMLButtonElement || e.target instanceof HTMLInputElement
+      || e.target instanceof HTMLSelectElement;
+    if (e.code === "Space" && !typing && $("dialog").hidden && $("screen-sheet").hidden) {
       e.preventDefault();
       toggleRecording();
     }

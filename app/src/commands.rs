@@ -8,6 +8,7 @@ use std::path::Path;
 use base64::Engine;
 use serde::Serialize;
 use tinybooth_core::manifest::TrackEntry;
+use tinybooth_core::naming::track_file_name;
 use tinybooth_core::studio::default_output_root;
 use tinybooth_core::{DeviceInfo, DeviceKind, Permission, ProfileStore, Studio, VideoMode};
 
@@ -23,6 +24,10 @@ pub struct DeviceView {
     pub has_audio: bool,
     /// Cameras: the resolutions and frame rates it offers, best first.
     pub modes: Vec<VideoMode>,
+    /// Screens: the application this records (all its windows, or `window`).
+    pub app: Option<String>,
+    /// Screens: the title of the one window this records.
+    pub window: Option<String>,
 }
 
 impl From<&DeviceInfo> for DeviceView {
@@ -35,6 +40,8 @@ impl From<&DeviceInfo> for DeviceView {
             detail: d.detail.clone(),
             has_audio: d.kind == DeviceKind::Camera && d.camera_mic.is_some(),
             modes: d.modes.clone(),
+            app: d.app.clone(),
+            window: d.window.clone(),
         }
     }
 }
@@ -53,6 +60,9 @@ pub struct InputView {
     pub mode: Option<VideoMode>,
     /// Id of the connected device this input refers to; `None` = unplugged.
     pub connected: Option<String>,
+    /// The file it records to inside each recording's folder, e.g.
+    /// `cam1-guest.mov` (`None` = unplugged).
+    pub file: Option<String>,
 }
 
 /// The current profile plus the names of all profiles.
@@ -112,8 +122,25 @@ pub fn select_devices(studio: &Studio, store: &ProfileStore, ids: &[String]) -> 
 /// The newest preview of a camera as a `data:` URL for an `<img>`, or `None`.
 pub fn preview(studio: &Studio, id: &str) -> Option<String> {
     let preview = studio.preview(id)?;
-    let encoded = base64::engine::general_purpose::STANDARD.encode(preview.jpeg.as_slice());
-    Some(format!("data:image/jpeg;base64,{encoded}"))
+    Some(jpeg_data_url(&preview.jpeg))
+}
+
+/// A still picture of a screen, application or window (switched on or not),
+/// for the "Add screen" dialog.
+pub fn screen_thumbnail(studio: &Studio, id: &str) -> Option<String> {
+    studio.thumbnail(id).map(|jpeg| jpeg_data_url(&jpeg))
+}
+
+/// The icon of the application a screen input records, for the dialog.
+pub fn app_icon(studio: &Studio, id: &str) -> Option<String> {
+    let png = studio.app_icon(id)?;
+    let encoded = base64::engine::general_purpose::STANDARD.encode(png);
+    Some(format!("data:image/png;base64,{encoded}"))
+}
+
+fn jpeg_data_url(jpeg: &[u8]) -> String {
+    let encoded = base64::engine::general_purpose::STANDARD.encode(jpeg);
+    format!("data:image/jpeg;base64,{encoded}")
 }
 
 // ---------------------------------------------------------------- profiles --
@@ -133,6 +160,7 @@ pub fn profiles_state(studio: &Studio, store: &ProfileStore) -> CmdResult<Profil
             on: r.input.on,
             audio: r.input.audio,
             mode: r.input.mode,
+            file: r.device.as_ref().map(track_file_name),
             connected: r.device.map(|d| d.id),
         })
         .collect();
@@ -511,6 +539,21 @@ mod tests {
     }
 
     #[test]
+    fn inputs_say_which_file_they_record_to() {
+        let studio = studio();
+        let (_dir, store) = store();
+        add_input(&studio, &store, "fake-cam-1").unwrap();
+        let view = profiles_state(&studio, &store).unwrap();
+        assert_eq!(view.inputs[0].file.as_deref(), Some("cam1-usb-camera-a.mov"));
+        let view = set_input(&studio, &store, "fake-cam-1", None, Some("Guest".into())).unwrap();
+        assert_eq!(
+            view.inputs[0].file.as_deref(),
+            Some("cam1-guest.mov"),
+            "named inputs use their name"
+        );
+    }
+
+    #[test]
     fn renaming_an_input_and_clearing_the_name() {
         let studio = studio();
         let (_dir, store) = store();
@@ -520,6 +563,14 @@ mod tests {
         assert!(!view.inputs[0].on, "naming doesn't switch it on");
         let view = set_input(&studio, &store, "fake-mic-2", None, Some("".into())).unwrap();
         assert_eq!(view.inputs[0].name, None);
+    }
+
+    #[test]
+    fn screen_thumbnails_are_jpeg_data_urls() {
+        let studio = studio();
+        let url = screen_thumbnail(&studio, "fake-screen-0").expect("a thumbnail");
+        assert!(url.starts_with("data:image/jpeg;base64,"));
+        assert_eq!(screen_thumbnail(&studio, "gone"), None);
     }
 
     #[test]

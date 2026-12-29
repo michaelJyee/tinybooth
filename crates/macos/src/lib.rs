@@ -68,6 +68,7 @@ mod backend {
         fn devices(&self) -> Result<Vec<DeviceInfo>> {
             let mut devices = camera::list();
             devices.extend(screen::list());
+            devices.extend(screen::list_apps());
             Ok(devices)
         }
 
@@ -87,6 +88,20 @@ mod backend {
 
         fn request_permission(&self, kind: DeviceKind) -> Permission {
             permissions::request(kind)
+        }
+
+        fn thumbnail(&self, device: &DeviceInfo) -> Option<Vec<u8>> {
+            match device.kind {
+                DeviceKind::Screen => screen::thumbnail(&device.id),
+                _ => None,
+            }
+        }
+
+        fn app_icon(&self, device: &DeviceInfo) -> Option<Vec<u8>> {
+            match device.kind {
+                DeviceKind::Screen => screen::app_icon(&device.id),
+                _ => None,
+            }
         }
     }
 }

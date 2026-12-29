@@ -39,6 +39,8 @@ You pick your sources, press record, and get clean separate files.
 - **Crash-tolerant.** Video files are written in 2-second fragments and the
   WAV header is updated every 2 seconds, so a crash or power cut loses
   seconds, not the session.
+- **Displays, apps or single windows.** Record a whole screen, everything
+  one application shows, or one window, each to its own file.
 - **Profiles.** Save setups like "Podcast" or "Screen tutorial": which
   inputs are on, a name for each ("Host", "Guest"), and where recordings go.
   Switch between them in one click. File names use your input names.
@@ -110,8 +112,11 @@ Run `make install-app` to also copy it into `/Applications`.
 1. Click **Add Camera**, **Add Microphone** or **Add Screen** (on
    the right of each section) and pick the inputs you want. Only the inputs
    you add are listed. Each one opens right away:
-   cameras show a small preview, microphones a level meter, and everything
-   gets a health light (see below).
+   cameras and screens show a small preview, microphones a level meter, and
+   everything gets a health light (see below). **Add Screen** opens a window
+   where you can pick whole displays or open applications: all of an app's
+   windows, or just one of them (if that window is resized while recording,
+   the video scales it to fit).
 2. Press the red button (or the space bar).
 3. Press it again to stop. Tinybooth finishes the files and shows you where
    they are.
@@ -209,7 +214,12 @@ Microphones
 
 Screens
   screen0 External Display 1           5120x2880
+  screen1 Keynote                      1 window
+  screen2 Keynote — Episode slides     1440×900
 ```
+
+Open applications (and their windows) are listed once Tinybooth has the
+Screen Recording permission.
 
 ```sh
 # Three cameras and three microphones

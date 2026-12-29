@@ -340,25 +340,30 @@ fn pts(sample: &CMSampleBuffer) -> Option<Duration> {
 
 /// Turn a (small, BGRA) video frame into a JPEG preview.
 pub(crate) fn publish_preview(sample: &CMSampleBuffer, slot: &PreviewSlot) {
+    if let Some((w, h, jpeg)) = sample_jpeg(sample) {
+        slot.publish(w, h, jpeg);
+    }
+}
+
+/// A (small, BGRA) video frame as `(width, height, JPEG)`.
+pub(crate) fn sample_jpeg(sample: &CMSampleBuffer) -> Option<(u32, u32, Vec<u8>)> {
     // SAFETY: the pixel buffer is locked while we read it, and the slice
     // covers exactly the locked rows.
     unsafe {
-        let Some(pixels) = sample.image_buffer() else {
-            return;
-        };
+        let pixels = sample.image_buffer()?;
         if CVPixelBufferLockBaseAddress(&pixels, CVPixelBufferLockFlags::ReadOnly) != 0 {
-            return;
+            return None;
         }
         let base = CVPixelBufferGetBaseAddress(&pixels) as *const u8;
         let (w, h) = (CVPixelBufferGetWidth(&pixels), CVPixelBufferGetHeight(&pixels));
         let stride = CVPixelBufferGetBytesPerRow(&pixels);
+        let mut out = None;
         if !base.is_null() && w > 0 && h > 0 {
             let data = std::slice::from_raw_parts(base, stride * h);
-            if let Some(jpeg) = encode_bgra_jpeg(w as u32, h as u32, stride, data) {
-                slot.publish(w as u32, h as u32, jpeg);
-            }
+            out = encode_bgra_jpeg(w as u32, h as u32, stride, data).map(|jpeg| (w as u32, h as u32, jpeg));
         }
         CVPixelBufferUnlockBaseAddress(&pixels, CVPixelBufferLockFlags::ReadOnly);
+        out
     }
 }
 

@@ -1,13 +1,23 @@
-//! Screens via ScreenCaptureKit.
+//! Screens, applications and windows via ScreenCaptureKit.
 //!
 //! ```text
-//! SCDisplay ─► SCContentFilter ─► SCStream ─► SCRecordingOutput ─► screenN.mov
-//!                                              (hardware H.264)
+//! display / app / window ─► SCContentFilter ─► SCStream ─► SCRecordingOutput ─► screenN.mov
+//!                                                           (hardware H.264)
 //! ```
 //!
+//! A screen input records one of three things, told apart by its id:
+//!
+//! * a whole **display** (`"69733378"`, the CoreGraphics display id);
+//! * every window of an **application** (`"app:com.apple.Safari"`), on the
+//!   display where its biggest window is, with everything else left black;
+//! * one **window** (`"win:com.apple.Safari:1234"`, the window number). If
+//!   it's resized while recording, macOS scales it to fit the frame.
+//!
 //! Listing displays uses CoreGraphics, which needs no permission, so
-//! `tinybooth devices` always shows your screens. Recording needs the
-//! "Screen & System Audio Recording" permission and macOS 15 or newer.
+//! `tinybooth devices` always shows your screens. Applications and windows
+//! are only listed once the "Screen & System Audio Recording" permission is
+//! granted (asking ScreenCaptureKit for them would otherwise show the
+//! permission prompt). Recording needs that permission and macOS 15 or newer.
 //!
 //! Switching a screen on checks that it can be captured; the capture stream
 //! itself is built when recording starts. Its health light shows the bit
@@ -27,15 +37,16 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, ProtocolObject};
 use objc2::{AnyThread, DefinedClass, define_class, msg_send};
 use objc2_av_foundation::{AVFileTypeQuickTimeMovie, AVVideoCodecTypeH264};
+use objc2_core_foundation::CGRect;
 use objc2_core_graphics::{
     CGDirectDisplayID, CGDisplayCopyDisplayMode, CGDisplayIsBuiltin, CGDisplayMode, CGGetActiveDisplayList,
-    CGMainDisplayID,
+    CGMainDisplayID, CGWindowID,
 };
 use objc2_core_media::{CMSampleBuffer, CMTime};
 use objc2_foundation::{NSArray, NSError, NSObject, NSObjectProtocol, NSString, NSURL};
 use objc2_screen_capture_kit::{
     SCContentFilter, SCDisplay, SCRecordingOutput, SCRecordingOutputConfiguration, SCRecordingOutputDelegate,
-    SCScreenshotManager, SCShareableContent, SCStream, SCStreamConfiguration,
+    SCRunningApplication, SCScreenshotManager, SCShareableContent, SCStream, SCStreamConfiguration, SCWindow,
 };
 use tinybooth_core::{
     DeviceInfo, DeviceKind, Error, HealthMeter, PreviewSlot, RecordContext, Result, SharedClock, Source,
@@ -43,7 +54,8 @@ use tinybooth_core::{
 };
 
 use crate::actor::{self, Capture};
-use crate::camera::publish_preview;
+use crate::camera::{publish_preview, sample_jpeg};
+use crate::permissions;
 use crate::util::{AssertSend, RecState, describe};
 
 const FPS: i32 = 30;
@@ -112,10 +124,7 @@ pub fn open(device: &DeviceInfo, ctx: &RecordContext) -> Result<Box<dyn Source>>
             "screen recording needs macOS 15 (Sequoia) or newer",
         ));
     }
-    let display_id: CGDirectDisplayID = device
-        .id
-        .parse()
-        .map_err(|_| Error::device(device, "invalid display id"))?;
+    let target = Target::parse(&device.id).ok_or_else(|| Error::device(device, "invalid screen id"))?;
     let health = HealthMeter::new(ctx.clock.clone());
     let preview = PreviewSlot::new();
     preview.set_enabled(ctx.previews);
@@ -125,18 +134,177 @@ pub fn open(device: &DeviceInfo, ctx: &RecordContext) -> Result<Box<dyn Source>>
     let slot = preview.clone();
     let source = actor::spawn(device, health, preview, move || {
         // Fails early (when switched on) if permission is missing or the
-        // display is gone, rather than when recording starts.
-        let display = find_display(display_id).map_err(|e| Error::device(&device_for_thread, e))?;
+        // display, app or window is gone, rather than when recording starts.
+        let (filter, size) = capture_filter(&target).map_err(|e| Error::device(&device_for_thread, e))?;
         Ok(ScreenCapture {
             device: device_for_thread,
-            display_id,
+            target,
             clock,
             health: meter,
             take: None,
-            preview: ScreenPreview::new(&display, display_id, slot),
+            preview: ScreenPreview::new(filter, size, slot),
         })
     })?;
     Ok(Box::new(source))
+}
+
+/// What a screen input records.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Target {
+    /// A whole display.
+    Display(CGDirectDisplayID),
+    /// Every window of an application, by bundle id.
+    App(String),
+    /// One window, by window number.
+    Window(CGWindowID),
+}
+
+impl Target {
+    fn parse(id: &str) -> Option<Target> {
+        if let Some(bundle) = id.strip_prefix("app:") {
+            return (!bundle.is_empty()).then(|| Target::App(bundle.to_string()));
+        }
+        if let Some(rest) = id.strip_prefix("win:") {
+            return rest.rsplit(':').next()?.parse().ok().map(Target::Window);
+        }
+        id.parse().ok().map(Target::Display)
+    }
+}
+
+/// The bundle id in an application's or window's input id.
+fn bundle_of(id: &str) -> Option<&str> {
+    let bundle = match id.strip_prefix("app:") {
+        Some(bundle) => bundle,
+        None => id.strip_prefix("win:")?.rsplit_once(':')?.0,
+    };
+    (!bundle.is_empty()).then_some(bundle)
+}
+
+/// The icon of the application an input records, as a 64×64-point PNG
+/// (128 pixels on a Retina screen). `None` for displays.
+pub fn app_icon(id: &str) -> Option<Vec<u8>> {
+    use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSWorkspace};
+    use objc2_foundation::{NSDictionary, NSPoint, NSRect, NSSize};
+
+    let bundle = bundle_of(id)?;
+    let workspace = NSWorkspace::sharedWorkspace();
+    let url = workspace.URLForApplicationWithBundleIdentifier(&NSString::from_str(bundle))?;
+    let path = url.path()?;
+    let icon = workspace.iconForFile(&path);
+    let mut rect = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(64.0, 64.0));
+    // SAFETY: `rect` is a valid pointer for the call; no context or hints.
+    let image = unsafe { icon.CGImageForProposedRect_context_hints(&mut rect, None, None) }?;
+    let bitmap = NSBitmapImageRep::initWithCGImage(NSBitmapImageRep::alloc(), &image);
+    // SAFETY: an empty properties dictionary is valid.
+    let png = unsafe {
+        bitmap.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new())
+    }?;
+    Some(png.to_vec())
+}
+
+/// The ids and names of an application's input and its windows' inputs.
+fn app_id(bundle: &str) -> String {
+    format!("app:{bundle}")
+}
+
+fn window_id(bundle: &str, window: CGWindowID) -> String {
+    format!("win:{bundle}:{window}")
+}
+
+/// Our own bundle id: Tinybooth doesn't offer to record itself.
+const OWN_BUNDLE_ID: &str = "org.tinybooth.desktop";
+/// Windows smaller than this (points) are palettes, menus and the like.
+const MIN_WINDOW: (f64, f64) = (120.0, 80.0);
+
+/// One window as listed for choosing.
+struct ListedWindow {
+    bundle: String,
+    app_name: String,
+    id: CGWindowID,
+    title: String,
+    width: f64,
+    height: f64,
+}
+
+/// Normal, visible windows of other applications (front to back).
+fn listed_windows(content: &SCShareableContent) -> Vec<ListedWindow> {
+    // SAFETY: plain property reads of objects ScreenCaptureKit handed us.
+    unsafe {
+        content
+            .windows()
+            .iter()
+            .filter(|w| w.windowLayer() == 0 && w.isOnScreen())
+            .filter_map(|w| {
+                let app = w.owningApplication()?;
+                let bundle = app.bundleIdentifier().to_string();
+                let frame = w.frame();
+                let big_enough = frame.size.width >= MIN_WINDOW.0 && frame.size.height >= MIN_WINDOW.1;
+                (big_enough && !bundle.is_empty() && bundle != OWN_BUNDLE_ID).then(|| ListedWindow {
+                    bundle,
+                    app_name: app.applicationName().to_string(),
+                    id: w.windowID(),
+                    title: w.title().map(|t| t.to_string()).unwrap_or_default(),
+                    width: frame.size.width,
+                    height: frame.size.height,
+                })
+            })
+            .collect()
+    }
+}
+
+/// Open applications and their windows, as inputs: per application, one
+/// for all its windows, then one per titled window. Alphabetical by
+/// application. Empty without the Screen Recording permission.
+pub fn list_apps() -> Vec<DeviceInfo> {
+    if permissions::check(DeviceKind::Screen) != tinybooth_core::Permission::Granted {
+        return Vec::new();
+    }
+    let Ok(content) = shareable() else {
+        return Vec::new();
+    };
+    apps_from(listed_windows(&content))
+}
+
+/// Group windows into application and window inputs (see [`list_apps`]).
+fn apps_from(windows: Vec<ListedWindow>) -> Vec<DeviceInfo> {
+    let mut apps: Vec<(String, String, Vec<ListedWindow>)> = Vec::new();
+    for w in windows {
+        match apps.iter_mut().find(|(bundle, ..)| *bundle == w.bundle) {
+            Some((_, _, list)) => list.push(w),
+            None => apps.push((w.bundle.clone(), w.app_name.clone(), vec![w])),
+        }
+    }
+    apps.sort_by_key(|(_, name, _)| name.to_lowercase());
+    let mut devices = Vec::new();
+    for (bundle, name, windows) in apps {
+        let count = windows.len();
+        let mut app =
+            DeviceInfo::new(app_id(&bundle), DeviceKind::Screen, name.clone()).with_detail(if count == 1 {
+                "1 window".to_string()
+            } else {
+                format!("{count} windows")
+            });
+        app.app = Some(name.clone());
+        devices.push(app);
+        let mut seen: Vec<&str> = Vec::new();
+        for w in windows.iter().filter(|w| !w.title.trim().is_empty()) {
+            // Two windows with the same title can't be told apart by name.
+            if seen.contains(&w.title.as_str()) {
+                continue;
+            }
+            seen.push(&w.title);
+            let mut window = DeviceInfo::new(
+                window_id(&bundle, w.id),
+                DeviceKind::Screen,
+                format!("{name} \u{2014} {}", w.title),
+            )
+            .with_detail(format!("{}×{}", w.width.round(), w.height.round()));
+            window.app = Some(name.clone());
+            window.window = Some(w.title.clone());
+            devices.push(window);
+        }
+    }
+    devices
 }
 
 define_class!(
@@ -174,14 +342,15 @@ impl ScreenRecordingDelegate {
     }
 }
 
-/// Ask ScreenCaptureKit for the display with this id (needs permission).
-fn find_display(display_id: CGDirectDisplayID) -> std::result::Result<Retained<SCDisplay>, String> {
+/// What ScreenCaptureKit can capture right now: displays, applications and
+/// on-screen windows (needs permission).
+fn shareable() -> std::result::Result<Retained<SCShareableContent>, String> {
     let (tx, rx) = mpsc::channel();
     let handler = RcBlock::new(move |content: *mut SCShareableContent, error: *mut NSError| {
         // SAFETY: ScreenCaptureKit passes valid (or null) pointers.
         let result = unsafe {
-            match (content.as_ref(), error.as_ref()) {
-                (Some(content), _) => Ok(AssertSend(content.displays())),
+            match (Retained::retain(content), error.as_ref()) {
+                (Some(content), _) => Ok(AssertSend(content)),
                 (None, Some(error)) => Err(describe(error)),
                 (None, None) => Err("no shareable content".to_string()),
             }
@@ -189,16 +358,142 @@ fn find_display(display_id: CGDirectDisplayID) -> std::result::Result<Retained<S
         let _ = tx.send(result);
     });
     // SAFETY: the block lives until called.
-    unsafe { SCShareableContent::getShareableContentWithCompletionHandler(&handler) };
-    let displays = rx
+    unsafe {
+        SCShareableContent::getShareableContentExcludingDesktopWindows_onScreenWindowsOnly_completionHandler(
+            true, true, &handler,
+        )
+    };
+    Ok(rx
         .recv_timeout(TIMEOUT)
         .map_err(|_| "timed out asking macOS for the screen list".to_string())??
-        .0;
+        .0)
+}
+
+fn display_by_id(content: &SCShareableContent, display_id: CGDirectDisplayID) -> Option<Retained<SCDisplay>> {
+    // SAFETY: simple property reads.
+    unsafe { content.displays().iter().find(|d| d.displayID() == display_id) }
+}
+
+/// The display holding the middle of `frame` (global points), else the first.
+fn display_under(content: &SCShareableContent, frame: CGRect) -> Option<Retained<SCDisplay>> {
+    let (x, y) = (
+        frame.origin.x + frame.size.width / 2.0,
+        frame.origin.y + frame.size.height / 2.0,
+    );
+    // SAFETY: simple property reads.
+    let displays = unsafe { content.displays() };
     displays
         .iter()
-        // SAFETY: simple property read.
-        .find(|d| unsafe { d.displayID() } == display_id)
-        .ok_or_else(|| "display not found (unplugged?)".to_string())
+        .find(|d| {
+            // SAFETY: simple property read.
+            let f = unsafe { d.frame() };
+            x >= f.origin.x
+                && x < f.origin.x + f.size.width
+                && y >= f.origin.y
+                && y < f.origin.y + f.size.height
+        })
+        .or_else(|| displays.iter().next())
+}
+
+/// The capture filter for `target` and the size (pixels) to record it at.
+fn capture_filter(
+    target: &Target,
+) -> std::result::Result<(Retained<SCContentFilter>, (usize, usize)), String> {
+    let content = shareable()?;
+    // SAFETY: standard ScreenCaptureKit setup with objects it handed us.
+    unsafe {
+        match target {
+            Target::Display(id) => {
+                let display = display_by_id(&content, *id).ok_or("display not found (unplugged?)")?;
+                let filter = SCContentFilter::initWithDisplay_excludingWindows(
+                    SCContentFilter::alloc(),
+                    &display,
+                    &NSArray::new(),
+                );
+                Ok((
+                    filter,
+                    fit_within(pixel_size(*id).unwrap_or((1920, 1080)), MAX_SIZE),
+                ))
+            }
+            Target::App(bundle) => {
+                let app: Retained<SCRunningApplication> = content
+                    .applications()
+                    .iter()
+                    .find(|a| a.bundleIdentifier().to_string() == *bundle)
+                    .ok_or("application not open")?;
+                // Record on the display showing most of it: its biggest window's.
+                let biggest = content
+                    .windows()
+                    .iter()
+                    .filter(|w| w.windowLayer() == 0)
+                    .filter(|w| {
+                        w.owningApplication()
+                            .is_some_and(|a| a.bundleIdentifier().to_string() == *bundle)
+                    })
+                    .max_by(|a, b| {
+                        let area = |w: &SCWindow| w.frame().size.width * w.frame().size.height;
+                        area(a).total_cmp(&area(b))
+                    })
+                    .ok_or("application has no open windows")?;
+                let display = display_under(&content, biggest.frame()).ok_or("no display found")?;
+                let filter = SCContentFilter::initWithDisplay_includingApplications_exceptingWindows(
+                    SCContentFilter::alloc(),
+                    &display,
+                    &NSArray::from_retained_slice(&[app]),
+                    &NSArray::new(),
+                );
+                Ok((
+                    filter,
+                    fit_within(pixel_size(display.displayID()).unwrap_or((1920, 1080)), MAX_SIZE),
+                ))
+            }
+            Target::Window(id) => {
+                let window = content
+                    .windows()
+                    .iter()
+                    .find(|w| w.windowID() == *id)
+                    .ok_or("window not found (closed?)")?;
+                let filter =
+                    SCContentFilter::initWithDesktopIndependentWindow(SCContentFilter::alloc(), &window);
+                let scale = f64::from(filter.pointPixelScale()).max(1.0);
+                let frame = window.frame();
+                let size = (
+                    (frame.size.width * scale).round() as usize,
+                    (frame.size.height * scale).round() as usize,
+                );
+                Ok((filter, fit_within(size, MAX_SIZE)))
+            }
+        }
+    }
+}
+
+/// A small JPEG of a display, application or window, for choosing one.
+pub fn thumbnail(id: &str) -> Option<Vec<u8>> {
+    let target = Target::parse(id)?;
+    let (filter, (w, h)) = capture_filter(&target).ok()?;
+    let (tw, th) = preview_size(w as u32, h as u32);
+    let (tx, rx) = mpsc::channel();
+    let handler = RcBlock::new(move |sample: *mut CMSampleBuffer, _error: *mut NSError| {
+        // SAFETY: ScreenCaptureKit passes a valid (or null) sample buffer.
+        let jpeg = unsafe { sample.as_ref() }
+            .and_then(sample_jpeg)
+            .map(|(_, _, jpeg)| jpeg);
+        let _ = tx.send(jpeg);
+    });
+    // SAFETY: plain object setup; the block is copied by ScreenCaptureKit.
+    unsafe {
+        let config = SCStreamConfiguration::new();
+        config.setWidth(tw as usize);
+        config.setHeight(th as usize);
+        config.setShowsCursor(false);
+        config.setPixelFormat(u32::from_be_bytes(*b"BGRA"));
+        SCScreenshotManager::captureSampleBufferWithFilter_configuration_completionHandler(
+            &filter,
+            &config,
+            Some(&handler),
+        );
+    }
+    rx.recv_timeout(Duration::from_secs(3)).ok().flatten()
 }
 
 /// Wait for a ScreenCaptureKit `(NSError?) -> ()` completion handler.
@@ -220,14 +515,14 @@ fn wait_for_completion(
 
 struct ScreenCapture {
     device: DeviceInfo,
-    display_id: CGDirectDisplayID,
+    target: Target,
     clock: SharedClock,
     health: HealthMeter,
     take: Option<Take>,
     preview: ScreenPreview,
 }
 
-/// Small screenshots of one display for its preview.
+/// Small screenshots of what a screen input records, for its preview.
 struct ScreenPreview {
     slot: PreviewSlot,
     filter: Retained<SCContentFilter>,
@@ -238,16 +533,10 @@ struct ScreenPreview {
 }
 
 impl ScreenPreview {
-    fn new(display: &SCDisplay, display_id: CGDirectDisplayID, slot: PreviewSlot) -> Self {
-        let (w, h) = pixel_size(display_id).unwrap_or((1920, 1080));
+    fn new(filter: Retained<SCContentFilter>, (w, h): (usize, usize), slot: PreviewSlot) -> Self {
         let (pw, ph) = preview_size(w as u32, h as u32);
         // SAFETY: plain object setup on the actor thread.
         unsafe {
-            let filter = SCContentFilter::initWithDisplay_excludingWindows(
-                SCContentFilter::alloc(),
-                display,
-                &NSArray::new(),
-            );
             let config = SCStreamConfiguration::new();
             config.setWidth(pw as usize);
             config.setHeight(ph as usize);
@@ -316,28 +605,20 @@ struct Take {
 }
 
 impl Take {
-    fn new(
-        device: &DeviceInfo,
-        display_id: CGDirectDisplayID,
-        path: &Path,
-        state: Arc<RecState>,
-    ) -> Result<Self> {
-        let display = find_display(display_id).map_err(|e| Error::device(device, e))?;
-        let (width, height) = fit_within(pixel_size(display_id).unwrap_or((1920, 1080)), MAX_SIZE);
+    fn new(device: &DeviceInfo, target: &Target, path: &Path, state: Arc<RecState>) -> Result<Self> {
+        let (filter, (width, height)) = capture_filter(target).map_err(|e| Error::device(device, e))?;
         let path_str = path
             .to_str()
             .ok_or_else(|| Error::device(device, "output path is not valid UTF-8"))?;
 
         // SAFETY: standard ScreenCaptureKit setup, all on this (the actor) thread.
         unsafe {
-            let filter = SCContentFilter::initWithDisplay_excludingWindows(
-                SCContentFilter::alloc(),
-                &display,
-                &NSArray::new(),
-            );
             let config = SCStreamConfiguration::new();
             config.setWidth(width);
             config.setHeight(height);
+            // A window resized while recording is scaled to fit, not cropped.
+            config.setScalesToFit(true);
+            config.setPreservesAspectRatio(true);
             config.setMinimumFrameInterval(CMTime::new(1, FPS));
             config.setShowsCursor(true);
             config.setCapturesAudio(false);
@@ -379,7 +660,7 @@ impl Take {
 impl Capture for ScreenCapture {
     fn start_recording(&mut self, path: &Path) -> Result<()> {
         let state = Arc::new(RecState::new(self.clock.clone()));
-        let take = Take::new(&self.device, self.display_id, path, state.clone())?;
+        let take = Take::new(&self.device, &self.target, path, state.clone())?;
         let stream = &take.stream;
         // SAFETY: stream is owned by this thread.
         wait_for_completion(|h| unsafe { stream.startCaptureWithCompletionHandler(Some(h)) })
@@ -451,6 +732,105 @@ mod tests {
         assert_eq!(fit_within((7680, 2160), MAX_SIZE), (3840, 1080), "ultrawide");
         assert_eq!(fit_within((1921, 1081), (1920, 1080)).0 % 2, 0, "always even");
         assert_eq!(fit_within((0, 0), MAX_SIZE), MAX_SIZE);
+    }
+
+    #[test]
+    fn ids_say_what_to_record() {
+        assert_eq!(Target::parse("69733378"), Some(Target::Display(69733378)));
+        assert_eq!(
+            Target::parse("app:com.apple.Safari"),
+            Some(Target::App("com.apple.Safari".into()))
+        );
+        assert_eq!(
+            Target::parse(&window_id("com.apple.Safari", 1234)),
+            Some(Target::Window(1234))
+        );
+        assert_eq!(Target::parse("app:"), None);
+        assert_eq!(Target::parse("win:com.apple.Safari:x"), None);
+        assert_eq!(Target::parse("nonsense"), None);
+    }
+
+    #[test]
+    fn bundle_ids_come_from_app_and_window_ids() {
+        assert_eq!(bundle_of("app:com.apple.Safari"), Some("com.apple.Safari"));
+        assert_eq!(bundle_of("win:com.apple.Safari:1234"), Some("com.apple.Safari"));
+        assert_eq!(bundle_of("69733378"), None);
+        assert_eq!(bundle_of("app:"), None);
+    }
+
+    #[test]
+    fn finder_has_an_icon() {
+        let png = app_icon("app:com.apple.finder").expect("Finder's icon");
+        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+        assert_eq!(app_icon("69733378"), None, "displays have no app icon");
+    }
+
+    #[test]
+    fn apps_list_all_windows_then_each_titled_window() {
+        let w = |bundle: &str, app: &str, id: u32, title: &str| ListedWindow {
+            bundle: bundle.into(),
+            app_name: app.into(),
+            id,
+            title: title.into(),
+            width: 1200.0,
+            height: 800.0,
+        };
+        let devices = apps_from(vec![
+            w("com.apple.Safari", "Safari", 1, "Show notes"),
+            w("us.zoom.xos", "zoom.us", 2, "Meeting"),
+            w("com.apple.Safari", "Safari", 3, "Guest bio"),
+            w("com.apple.Safari", "Safari", 4, ""),
+            w("com.apple.Safari", "Safari", 5, "Guest bio"),
+        ]);
+        let ids: Vec<&str> = devices.iter().map(|d| d.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "app:com.apple.Safari",
+                "win:com.apple.Safari:1",
+                "win:com.apple.Safari:3",
+                "app:us.zoom.xos",
+                "win:us.zoom.xos:2",
+            ],
+            "alphabetical; untitled and same-titled windows only via the app"
+        );
+        assert_eq!(devices[0].detail.as_deref(), Some("4 windows"));
+        assert_eq!(devices[0].app.as_deref(), Some("Safari"));
+        assert_eq!(devices[0].window, None);
+        assert_eq!(devices[1].name, "Safari \u{2014} Show notes");
+        assert_eq!(devices[1].window.as_deref(), Some("Show notes"));
+        assert!(devices.iter().all(|d| d.kind == DeviceKind::Screen));
+    }
+
+    #[test]
+    #[ignore = "needs an open app window and Screen Recording permission"]
+    fn thumbnails_and_records_apps_and_windows() {
+        let apps = list_apps();
+        let app = apps
+            .iter()
+            .find(|d| d.window.is_none())
+            .expect("an open application");
+        let window = apps.iter().find(|d| d.window.is_some()).expect("a titled window");
+        for device in [app, window] {
+            let jpeg = thumbnail(&device.id).expect("a thumbnail");
+            assert_eq!(&jpeg[..2], &[0xFF, 0xD8], "{}", device.name);
+
+            let dir = std::env::temp_dir().join(format!("tinybooth-app-test-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("take.mov");
+            let ctx = RecordContext::new(Arc::new(tinybooth_core::MonotonicClock::new()));
+            let mut source = open(device, &ctx).unwrap();
+            source.start_recording(&path).unwrap();
+            std::thread::sleep(Duration::from_secs(2));
+            let stats = source.stop_recording().unwrap();
+            eprintln!("{}: {:?}", device.name, stats.note);
+            assert!(
+                std::fs::metadata(&path).unwrap().len() > 1000,
+                "{} wrote a file",
+                device.name
+            );
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
     }
 
     #[test]

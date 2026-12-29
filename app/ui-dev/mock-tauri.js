@@ -25,8 +25,21 @@
     ["fake-mic-1", "microphone", 1, "USB Microphone A", "48 kHz · 1 ch"],
     ["fake-mic-2", "microphone", 2, "USB Microphone B", "48 kHz · 1 ch"],
     ["fake-screen-0", "screen", 0, "Built-in Display", "3024x1964"],
-  ].map(([id, kind, index, name, detail]) => ({
-    id, kind, name, detail,
+    ["fake-screen-1", "screen", 1, "External Display", "3840x2160"],
+    // Open applications (all windows) and their windows, like ScreenCaptureKit lists them.
+    ["app:com.apple.Keynote", "screen", 2, "Keynote", "1 window", "Keynote"],
+    ["win:com.apple.Keynote:11", "screen", 3, "Keynote \u2014 Episode slides", "1440×900", "Keynote", "Episode slides"],
+    ["app:com.apple.Notes", "screen", 4, "Notes", "1 window", "Notes"],
+    ["win:com.apple.Notes:21", "screen", 5, "Notes \u2014 Questions", "1100×760", "Notes", "Questions"],
+    ["app:com.apple.Safari", "screen", 6, "Safari", "3 windows", "Safari"],
+    ["win:com.apple.Safari:31", "screen", 7, "Safari \u2014 Show notes", "1512×949", "Safari", "Show notes"],
+    ["win:com.apple.Safari:32", "screen", 8, "Safari \u2014 Guest bio", "1280×800", "Safari", "Guest bio"],
+    ["win:com.apple.Safari:33", "screen", 9, "Safari \u2014 Sponsor page", "1280×800", "Safari", "Sponsor page"],
+    ["app:us.zoom.xos", "screen", 10, "zoom.us", "2 windows", "zoom.us"],
+    ["win:us.zoom.xos:41", "screen", 11, "zoom.us \u2014 Meeting", "1600×1000", "zoom.us", "Meeting"],
+    ["win:us.zoom.xos:42", "screen", 12, "zoom.us \u2014 Chat", "420×700", "zoom.us", "Chat"],
+  ].map(([id, kind, index, name, detail, app = null, window = null]) => ({
+    id, kind, name, detail, app, window,
     has_audio: id === "fake-cam-1",
     modes: kind !== "camera" ? [] : [
       [3840, 2160, [30, 25, 24]], [1920, 1440, [30]], [1920, 1080, [60, 30, 25, 24]],
@@ -71,7 +84,11 @@
       name: p.name,
       folder: p.folder,
       all: Object.keys(profiles).sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase())),
-      inputs: p.inputs.map((i) => ({ ...i, connected: devices.some((d) => d.id === i.device_id) ? i.device_id : null })),
+      inputs: p.inputs.map((i) => {
+        const d = devices.find((x) => x.id === i.device_id);
+        const file = d && `${d.label}-${slugify(i.name || d.name)}.${d.kind === "microphone" ? "wav" : "mov"}`;
+        return { ...i, connected: d ? d.id : null, file: file || null };
+      }),
     };
   };
   const taken = (name) => Object.keys(profiles).some((n) => n.toLowerCase() === name.toLowerCase());
@@ -135,6 +152,18 @@
       return [];
     },
     set_previews: ({ on }) => { previews = on; return null; },
+    screen_thumbnail: ({ id }) => {
+      const d = devices.find((x) => x.id === id);
+      return d && d.kind === "screen" ? testCard(d) : null;
+    },
+    // Pretend icons for some apps; the others show their letter.
+    app_icon: ({ id }) => {
+      const colors = { "app:com.apple.Safari": "#1e88e5", "app:com.apple.Keynote": "#f59e0b", "app:us.zoom.xos": "#2d8cff" };
+      const color = colors[id];
+      if (!color) return null;
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect x="4" y="4" width="56" height="56" rx="13" fill="${color}"/><circle cx="32" cy="32" r="14" fill="none" stroke="#fff" stroke-width="5"/></svg>`;
+      return `data:image/svg+xml,${encodeURIComponent(svg)}`;
+    },
     preview: ({ id }) => {
       const d = devices.find((x) => x.id === id);
       return previews && d && d.kind !== "microphone" && armed.includes(id) ? testCard(d) : null;
@@ -232,6 +261,7 @@
     status: () => ({
       recording: !!session,
       busy: false,
+      dir: session ? `${profiles[active].folder}/2026-12-28_14-30-05` : null,
       elapsed_ms: session ? Date.now() - session.started : 0,
       tracks: devices.filter((d) => armed.includes(d.id)).map((d) => {
         if (d.kind !== "microphone" && previews) seq[d.id] = (seq[d.id] || 0) + 1;
@@ -289,6 +319,26 @@
   if (opts.has("add")) {
     window.addEventListener("load", () => setTimeout(() => {
       document.querySelector("[data-action=add]").click();
+    }, 500));
+  }
+  // #addscreen: open the "Add screen capture" dialog; #addscreen-pick also
+  // ticks the external display and Safari; #addscreen-done adds them, with
+  // Safari's "Show notes" window chosen.
+  if (opts.has("addscreen") || opts.has("addscreen-pick") || opts.has("addscreen-done")) {
+    window.addEventListener("load", () => setTimeout(() => {
+      document.querySelector("[data-action=add][data-kind=screen]").click();
+      if (opts.has("addscreen-pick") || opts.has("addscreen-done")) {
+        setTimeout(() => {
+          document.querySelector('[data-pick="fake-screen-1"]').click();
+          document.querySelector('[data-pick="app:com.apple.Safari"]').click();
+          if (opts.has("addscreen-done")) {
+            const select = document.querySelector('[data-window-of="app:com.apple.Safari"]');
+            select.value = "win:com.apple.Safari:31";
+            select.dispatchEvent(new Event("change", { bubbles: true }));
+            document.getElementById("sheet-add").click();
+          }
+        }, 300);
+      }
     }, 500));
   }
   // #renamecam: start renaming the switched-on camera "Guest" (cam1).

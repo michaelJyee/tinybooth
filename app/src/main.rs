@@ -219,6 +219,19 @@ fn preview(studio: State<'_, SharedStudio>, id: String) -> Option<String> {
     commands::preview(&studio, &id)
 }
 
+/// Screenshots can take a moment, so this runs off the main thread.
+#[tauri::command]
+async fn screen_thumbnail(studio: State<'_, SharedStudio>, id: String) -> CmdResult<Option<String>> {
+    let studio = studio.inner().clone();
+    blocking(move || Ok(commands::screen_thumbnail(&studio, &id))).await
+}
+
+#[tauri::command]
+async fn app_icon(studio: State<'_, SharedStudio>, id: String) -> CmdResult<Option<String>> {
+    let studio = studio.inner().clone();
+    blocking(move || Ok(commands::app_icon(&studio, &id))).await
+}
+
 #[tauri::command]
 async fn set_previews(studio: State<'_, SharedStudio>, on: bool) -> CmdResult<()> {
     let studio = studio.inner().clone();
@@ -314,6 +327,8 @@ fn main() {
             permissions,
             allow_access,
             preview,
+            screen_thumbnail,
+            app_icon,
             set_previews,
             reveal
         ])

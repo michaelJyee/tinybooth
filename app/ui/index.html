@@ -57,6 +57,34 @@
        devices of that kind not in this profile yet. -->
   <div class="menu add-menu" id="add-menu" role="menu" hidden></div>
 
+  <!-- "Add screen capture": pick displays, applications and windows to record. -->
+  <div class="sheet-backdrop" id="screen-sheet" hidden>
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+      <div class="sheet-head">
+        <div class="sheet-title-row">
+          <div>
+            <h2 id="sheet-title">Add screen capture</h2>
+            <p>Pick any displays and applications. Each one records to its own file.</p>
+          </div>
+          <button class="sheet-close" id="sheet-close" aria-label="Close">
+            <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7" /></svg>
+          </button>
+        </div>
+        <label class="sheet-search">
+          <svg viewBox="0 0 14 14" aria-hidden="true"><circle cx="6" cy="6" r="4.2" /><path d="M9.2 9.2l3.3 3.3" /></svg>
+          <input id="sheet-search" type="text" placeholder="Search displays and applications"
+                 aria-label="Search displays and applications" autocomplete="off" spellcheck="false">
+        </label>
+      </div>
+      <div class="sheet-body" id="sheet-body"></div>
+      <div class="sheet-foot">
+        <span class="sheet-picked" id="sheet-picked" aria-live="polite">Nothing selected</span>
+        <button class="sheet-cancel" id="sheet-cancel">Cancel</button>
+        <button class="sheet-add" id="sheet-add" disabled>Add source</button>
+      </div>
+    </div>
+  </div>
+
   <!-- A small dialog for typing a name or confirming (the web view has no prompt()). -->
   <div class="backdrop" id="dialog" hidden>
     <form class="dialog" id="dialog-form" method="dialog">

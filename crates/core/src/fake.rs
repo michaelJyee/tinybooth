@@ -217,10 +217,22 @@ impl Backend for FakeBackend {
     fn permission(&self, _kind: DeviceKind) -> Permission {
         self.permission
     }
+
+    fn thumbnail(&self, device: &DeviceInfo) -> Option<Vec<u8>> {
+        let index = self.devices.iter().position(|d| d.id == device.id)?;
+        test_card(index)
+    }
 }
 
 /// A coloured test image, a different colour per camera.
 fn publish_test_card(slot: &PreviewSlot, index: usize) {
+    if let Some(jpeg) = test_card(index) {
+        slot.publish(160, 90, jpeg);
+    }
+}
+
+/// A 160×90 JPEG in one of four colours.
+fn test_card(index: usize) -> Option<Vec<u8>> {
     const COLORS: [[u8; 3]; 4] = [[70, 110, 220], [60, 170, 110], [200, 120, 60], [150, 80, 190]];
     let [r, g, b] = COLORS[index % COLORS.len()];
     let (w, h) = (160usize, 90usize);
@@ -236,9 +248,7 @@ fn publish_test_card(slot: &PreviewSlot, index: usize) {
             ]);
         }
     }
-    if let Some(jpeg) = encode_bgra_jpeg(w as u32, h as u32, w * 4, &bgra) {
-        slot.publish(w as u32, h as u32, jpeg);
-    }
+    encode_bgra_jpeg(w as u32, h as u32, w * 4, &bgra)
 }
 
 struct FakeSource {

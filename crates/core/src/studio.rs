@@ -310,6 +310,19 @@ impl Studio {
         }
     }
 
+    /// A still picture (JPEG) of a screen, application or window (by id), for
+    /// choosing what to add. Works whether or not it's switched on.
+    pub fn thumbnail(&self, id: &str) -> Option<Vec<u8>> {
+        self.backend
+            .thumbnail(&DeviceInfo::new(id, DeviceKind::Screen, ""))
+    }
+
+    /// The icon (PNG) of the application a screen input records (by id).
+    pub fn app_icon(&self, id: &str) -> Option<Vec<u8>> {
+        self.backend
+            .app_icon(&DeviceInfo::new(id, DeviceKind::Screen, ""))
+    }
+
     /// The newest preview image of a switched-on device. Never waits: returns
     /// `None` if the studio is busy opening devices.
     pub fn preview(&self, id: &str) -> Option<Preview> {
@@ -691,6 +704,14 @@ mod tests {
         let cli = Studio::new(Box::new(FakeBackend::demo()));
         cli.select(&ids(&cli, &["cam0"])).unwrap();
         assert!(cli.status().tracks[0].preview_seq.is_none());
+    }
+
+    #[test]
+    fn thumbnails_of_known_screens_only() {
+        let studio = Studio::new(Box::new(FakeBackend::demo()));
+        let jpeg = studio.thumbnail("fake-screen-0").expect("a thumbnail");
+        assert_eq!(&jpeg[..2], &[0xFF, 0xD8]);
+        assert!(studio.thumbnail("no-such-screen").is_none());
     }
 
     #[test]

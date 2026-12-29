@@ -105,6 +105,13 @@ pub struct DeviceInfo {
     /// camera can, otherwise its best).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub video_mode: Option<VideoMode>,
+    /// Screens only: set when this records an application ("Safari", all its
+    /// windows) or one of its windows, rather than a whole display.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<String>,
+    /// Screens only: the title of the one window this records, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<String>,
 }
 
 /// A camera's resolution and frame rate, e.g. 1920×1080 at 30 fps.
@@ -164,6 +171,8 @@ impl DeviceInfo {
             record_audio: false,
             modes: Vec::new(),
             video_mode: None,
+            app: None,
+            window: None,
         }
     }
 
