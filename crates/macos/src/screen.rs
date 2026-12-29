@@ -54,7 +54,7 @@ use tinybooth_core::{
 };
 
 use crate::actor::{self, Capture};
-use crate::camera::{publish_preview, sample_jpeg};
+use crate::camera::{BGRA, publish_preview, sample_jpeg};
 use crate::permissions;
 use crate::util::{AssertSend, RecState, describe};
 
@@ -65,7 +65,7 @@ const MAX_SIZE: (usize, usize) = (3840, 2160);
 
 /// Scale `(w, h)` down to fit inside `max`, keeping the aspect ratio and
 /// even dimensions (video encoders require even sizes).
-pub(crate) fn fit_within((w, h): (usize, usize), (max_w, max_h): (usize, usize)) -> (usize, usize) {
+fn fit_within((w, h): (usize, usize), (max_w, max_h): (usize, usize)) -> (usize, usize) {
     if w == 0 || h == 0 {
         return (max_w, max_h);
     }
@@ -468,11 +468,26 @@ fn capture_filter(
     }
 }
 
+/// Settings for a small screenshot of something `(w, h)` pixels big.
+fn screenshot_config((w, h): (usize, usize), show_cursor: bool) -> Retained<SCStreamConfiguration> {
+    let (width, height) = preview_size(w as u32, h as u32);
+    // SAFETY: plain object setup.
+    unsafe {
+        let config = SCStreamConfiguration::new();
+        config.setWidth(width as usize);
+        config.setHeight(height as usize);
+        config.setShowsCursor(show_cursor);
+        // What the JPEG encoder takes.
+        config.setPixelFormat(BGRA);
+        config
+    }
+}
+
 /// A small JPEG of a display, application or window, for choosing one.
 pub fn thumbnail(id: &str) -> Option<Vec<u8>> {
     let target = Target::parse(id)?;
-    let (filter, (w, h)) = capture_filter(&target).ok()?;
-    let (tw, th) = preview_size(w as u32, h as u32);
+    let (filter, size) = capture_filter(&target).ok()?;
+    let config = screenshot_config(size, false);
     let (tx, rx) = mpsc::channel();
     let handler = RcBlock::new(move |sample: *mut CMSampleBuffer, _error: *mut NSError| {
         // SAFETY: ScreenCaptureKit passes a valid (or null) sample buffer.
@@ -481,13 +496,8 @@ pub fn thumbnail(id: &str) -> Option<Vec<u8>> {
             .map(|(_, _, jpeg)| jpeg);
         let _ = tx.send(jpeg);
     });
-    // SAFETY: plain object setup; the block is copied by ScreenCaptureKit.
+    // SAFETY: the block is copied by ScreenCaptureKit.
     unsafe {
-        let config = SCStreamConfiguration::new();
-        config.setWidth(tw as usize);
-        config.setHeight(th as usize);
-        config.setShowsCursor(false);
-        config.setPixelFormat(u32::from_be_bytes(*b"BGRA"));
         SCScreenshotManager::captureSampleBufferWithFilter_configuration_completionHandler(
             &filter,
             &config,
@@ -534,24 +544,13 @@ struct ScreenPreview {
 }
 
 impl ScreenPreview {
-    fn new(filter: Retained<SCContentFilter>, (w, h): (usize, usize), slot: PreviewSlot) -> Self {
-        let (pw, ph) = preview_size(w as u32, h as u32);
-        // SAFETY: plain object setup on the actor thread.
-        unsafe {
-            let config = SCStreamConfiguration::new();
-            config.setWidth(pw as usize);
-            config.setHeight(ph as usize);
-            config.setShowsCursor(true);
-            config.setCapturesAudio(false);
-            // 'BGRA': what the JPEG encoder takes.
-            config.setPixelFormat(u32::from_be_bytes(*b"BGRA"));
-            ScreenPreview {
-                slot,
-                filter,
-                config,
-                pending: Arc::new(AtomicBool::new(false)),
-                last: None,
-            }
+    fn new(filter: Retained<SCContentFilter>, size: (usize, usize), slot: PreviewSlot) -> Self {
+        ScreenPreview {
+            slot,
+            filter,
+            config: screenshot_config(size, true),
+            pending: Arc::new(AtomicBool::new(false)),
+            last: None,
         }
     }
 

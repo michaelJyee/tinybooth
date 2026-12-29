@@ -43,7 +43,7 @@ const state = {
   previews: load("previews", true),
   recording: false,
   busy: false,
-  lastDir: null,
+  recordingDir: null, // the current take's folder, once it exists
   lastReport: null,
   poll: null,
   polling: false,
@@ -210,6 +210,10 @@ function queue(work) {
 
 // ---------------------------------------------------------------- profile --
 
+function deviceById(id) {
+  return state.devices.find((d) => d.id === id);
+}
+
 /** The profile input for a connected device, if the profile has one. */
 function inputFor(device) {
   return state.profile?.inputs.find((i) => i.connected === device.id);
@@ -271,28 +275,6 @@ function forgetLive(id) {
   delete state.tracks[id];
   delete state.previewUrl[id];
   delete state.previewSeq[id];
-}
-
-// One-time move of settings from before profiles existed (kept in localStorage).
-async function migrateOldSettings() {
-  const selected = load("selected", null);
-  const folder = load("folder", null);
-  if (!selected && !folder) return;
-  const profile = state.profile;
-  if (profile.inputs.length === 0 && profile.all.length === 1) {
-    for (const id of selected || []) {
-      if (state.devices.some((d) => d.id === id)) {
-        state.profile = await invoke("set_input", { id, on: true });
-      }
-    }
-    if (folder) state.profile = await invoke("set_folder", { folder });
-  }
-  try {
-    localStorage.removeItem("tinybooth.selected");
-    localStorage.removeItem("tinybooth.folder");
-  } catch {
-    /* ignore */
-  }
 }
 
 // ------------------------------------------------------------ profile menu --
@@ -708,7 +690,7 @@ function modePicker(device) {
 
 function setCameraMode(id, mode) {
   if (state.recording) return;
-  const device = state.devices.find((d) => d.id === id);
+  const device = deviceById(id);
   const existing = device && inputFor(device);
   if (existing) existing.mode = mode;
   forgetLive(id); // the camera re-opens in the new mode
@@ -718,7 +700,7 @@ function setCameraMode(id, mode) {
 
 function onModeChange(select) {
   const id = select.dataset.res || select.dataset.fps;
-  const device = state.devices.find((d) => d.id === id);
+  const device = deviceById(id);
   if (!device) return;
   const current = inputFor(device)?.mode || null;
   if (select.dataset.res !== undefined) {
@@ -808,7 +790,6 @@ function addButton(kind, label) {
       <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 2v8M2 6h8" /></svg>${label}</button>`;
 }
 
-/** Connected devices that aren't in this profile yet. */
 /// What a switched-off row says under its name.
 function offDetail(d) {
   if (d.window) return "Application window";
@@ -995,28 +976,18 @@ function addPickedScreens() {
   const ids = sheet.picked.map((id) => sheet.windowOf[id] || id).filter((id) => !isAdded(id));
   closeScreenSheet();
   for (const id of ids) {
-    const device = state.devices.find((d) => d.id === id);
-    if (!device) continue;
-    // Show it straight away (switched on); Rust's answer follows.
-    state.profile.inputs.push({
-      kind: device.kind, device_id: device.id, device_name: device.name,
-      name: null, on: true, audio: false, connected: device.id,
-    });
-    changeProfile("add_input", { id: device.id });
+    const device = deviceById(id);
+    if (device) addInput(device);
   }
   render();
-}
-
-function addableDevices() {
-  return state.devices.filter((d) => !inputFor(d));
 }
 
 function openAddMenu(anchorButton) {
   if (state.recording || state.busy) return;
   const menu = $("add-menu");
-  // Only the devices of the button's kind.
+  // Connected devices of the button's kind that aren't in this profile yet.
   const kind = anchorButton.dataset.kind;
-  const items = addableDevices().filter((d) => d.kind === kind).map((d) => `
+  const items = state.devices.filter((d) => d.kind === kind && !inputFor(d)).map((d) => `
       <button role="menuitem" data-add="${escapeHtml(d.id)}">
         <span class="menu-main">${escapeHtml(d.name)}</span>
         <span class="menu-detail">${escapeHtml(d.detail || "")}</span>
@@ -1052,21 +1023,24 @@ function onAddMenu(event) {
   const item = event.target.closest("[data-add]");
   if (!item) return;
   closeAddMenu();
-  const device = state.devices.find((d) => d.id === item.dataset.add);
+  const device = deviceById(item.dataset.add);
   if (!device) return;
-  // Show it straight away (switched on); Rust's answer follows.
+  addInput(device);
+  render();
+}
+
+/** Add a device to the profile, showing it (switched on) straight away. */
+function addInput(device) {
   state.profile.inputs.push({
     kind: device.kind, device_id: device.id, device_name: device.name,
     name: null, on: true, audio: false, connected: device.id,
   });
-  render();
   changeProfile("add_input", { id: device.id });
 }
 
 function removeInput(kind, deviceId) {
   if (state.recording) return;
-  const device = state.devices.find((d) => d.id === deviceId);
-  if (device) forgetLive(device.id);
+  forgetLive(deviceId);
   changeProfile("forget_input", { kind, deviceId });
 }
 
@@ -1081,7 +1055,7 @@ function onToggle(event) {
   const on = input.checked;
   if (!on) forgetLive(id);
   // Show the change straight away; Rust's answer follows.
-  const device = state.devices.find((d) => d.id === id);
+  const device = deviceById(id);
   const existing = inputFor(device);
   if (existing) existing.on = on;
   else state.profile.inputs.push({ kind: device.kind, device_id: id, device_name: device.name, name: null, on, connected: id });
@@ -1091,7 +1065,7 @@ function onToggle(event) {
 
 function setCameraAudio(id, audio) {
   if (state.recording) return;
-  const device = state.devices.find((d) => d.id === id);
+  const device = deviceById(id);
   const existing = inputFor(device);
   if (existing) existing.audio = audio;
   // Saving re-applies the profile, which re-opens the camera with (or without) audio.
@@ -1128,7 +1102,7 @@ function finishRename(editor, keep) {
   const id = editor.dataset.nameFor;
   state.editing = null;
   const name = editor.value.trim();
-  const device = state.devices.find((d) => d.id === id);
+  const device = deviceById(id);
   if (keep && device && name !== nameOf(device)) {
     const existing = inputFor(device);
     if (existing) existing.name = name || null;
@@ -1286,7 +1260,7 @@ async function pollStatus() {
       // Now the folder exists: show it in place of "…".
       state.recordingDir = status.dir;
       for (const el of document.querySelectorAll("[data-save-path]")) {
-        const device = state.devices.find((d) => d.id === el.dataset.savePath);
+        const device = deviceById(el.dataset.savePath);
         if (device) el.innerHTML = pathHtml(savePath(device));
       }
     }
@@ -1328,7 +1302,7 @@ async function loadPreview(id, seq) {
   state.previewLoading.add(id);
   try {
     const url = await invoke("preview", { id });
-    const device = state.devices.find((d) => d.id === id);
+    const device = deviceById(id);
     if (!url || !device || !isOn(device) || !state.previews) return;
     state.previewSeq[id] = seq;
     state.previewUrl[id] = url;
@@ -1352,7 +1326,6 @@ function resetMeters() {
 }
 
 function showSaved(report) {
-  state.lastDir = report.dir;
   state.lastReport = report;
   const ok = report.tracks.filter((t) => !t.error).length;
   $("saved-title").textContent =
@@ -1385,7 +1358,6 @@ async function deleteLast() {
   if (!yes) return;
   try {
     await invoke("delete_take", { path: report.dir });
-    state.lastDir = null;
     state.lastReport = null;
     $("saved").hidden = true;
     $("dock-sub").textContent = "Take moved to the Trash";
@@ -1395,9 +1367,9 @@ async function deleteLast() {
 }
 
 async function revealLast() {
-  if (!state.lastDir) return;
+  if (!state.lastReport) return;
   try {
-    await invoke("reveal", { path: state.lastDir });
+    await invoke("reveal", { path: state.lastReport.dir });
   } catch (e) {
     showError(e);
   }
@@ -1471,7 +1443,6 @@ async function init() {
     state.devices = await invoke("list_devices");
     state.permissions = await invoke("permissions");
     state.profile = await invoke("profiles_state");
-    await migrateOldSettings();
     applyProfile(state.profile);
   } catch (e) {
     showError(e);

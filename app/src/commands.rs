@@ -9,8 +9,7 @@ use base64::Engine;
 use serde::Serialize;
 use tinybooth_core::manifest::TrackEntry;
 use tinybooth_core::naming::track_file_name;
-use tinybooth_core::studio::default_output_root;
-use tinybooth_core::{DeviceInfo, DeviceKind, Permission, ProfileStore, Studio, VideoMode};
+use tinybooth_core::{DeviceInfo, DeviceKind, Permission, Profile, ProfileStore, Studio, VideoMode};
 
 /// A device as the UI sees it.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -100,10 +99,6 @@ pub fn list_devices(studio: &Studio) -> CmdResult<Vec<DeviceView>> {
         .collect())
 }
 
-pub fn default_folder() -> String {
-    default_output_root().display().to_string()
-}
-
 /// Switch on exactly these devices (opening cameras for preview and health,
 /// closing the rest). Returns one message per device that couldn't be opened.
 pub fn select_devices(studio: &Studio, store: &ProfileStore, ids: &[String]) -> CmdResult<Vec<String>> {
@@ -122,25 +117,23 @@ pub fn select_devices(studio: &Studio, store: &ProfileStore, ids: &[String]) -> 
 /// The newest preview of a camera as a `data:` URL for an `<img>`, or `None`.
 pub fn preview(studio: &Studio, id: &str) -> Option<String> {
     let preview = studio.preview(id)?;
-    Some(jpeg_data_url(&preview.jpeg))
+    Some(data_url("image/jpeg", &preview.jpeg))
 }
 
 /// A still picture of a screen, application or window (switched on or not),
 /// for the "Add screen" dialog.
 pub fn screen_thumbnail(studio: &Studio, id: &str) -> Option<String> {
-    studio.thumbnail(id).map(|jpeg| jpeg_data_url(&jpeg))
+    studio.thumbnail(id).map(|jpeg| data_url("image/jpeg", &jpeg))
 }
 
 /// The icon of the application a screen input records, for the dialog.
 pub fn app_icon(studio: &Studio, id: &str) -> Option<String> {
-    let png = studio.app_icon(id)?;
-    let encoded = base64::engine::general_purpose::STANDARD.encode(png);
-    Some(format!("data:image/png;base64,{encoded}"))
+    studio.app_icon(id).map(|png| data_url("image/png", &png))
 }
 
-fn jpeg_data_url(jpeg: &[u8]) -> String {
-    let encoded = base64::engine::general_purpose::STANDARD.encode(jpeg);
-    format!("data:image/jpeg;base64,{encoded}")
+fn data_url(mime: &str, bytes: &[u8]) -> String {
+    let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+    format!("data:{mime};base64,{encoded}")
 }
 
 // ---------------------------------------------------------------- profiles --
@@ -149,8 +142,12 @@ fn jpeg_data_url(jpeg: &[u8]) -> String {
 pub fn profiles_state(studio: &Studio, store: &ProfileStore) -> CmdResult<ProfilesView> {
     let profile = store.active().map_err(err)?;
     let devices = studio.devices().map_err(err)?;
+    profiles_view(store, profile, &devices)
+}
+
+fn profiles_view(store: &ProfileStore, profile: Profile, devices: &[DeviceInfo]) -> CmdResult<ProfilesView> {
     let inputs = profile
-        .resolve(&devices)
+        .resolve(devices)
         .into_iter()
         .map(|r| InputView {
             kind: r.input.kind,
@@ -179,18 +176,27 @@ fn not_while_recording(studio: &Studio) -> CmdResult<()> {
     Ok(())
 }
 
+/// The connected device with this id.
+fn connected<'a>(devices: &'a [DeviceInfo], id: &str) -> CmdResult<&'a DeviceInfo> {
+    devices
+        .iter()
+        .find(|d| d.id == id)
+        .ok_or_else(|| "that device is no longer connected".to_string())
+}
+
 /// Change the current profile with `edit`, save it, and return the new state.
 fn edit_profile(
     studio: &Studio,
     store: &ProfileStore,
-    edit: impl FnOnce(&mut tinybooth_core::Profile, &[DeviceInfo]) -> CmdResult<()>,
+    edit: impl FnOnce(&mut Profile, &[DeviceInfo]) -> CmdResult<()>,
 ) -> CmdResult<ProfilesView> {
     not_while_recording(studio)?;
     let mut profile = store.active().map_err(err)?;
     let devices = studio.devices().map_err(err)?;
     edit(&mut profile, &devices)?;
     store.save(&profile).map_err(err)?;
-    profiles_state(studio, store)
+    // Not `profiles_state`: that would list the devices again, which is slow.
+    profiles_view(store, profile, &devices)
 }
 
 pub fn switch_profile(studio: &Studio, store: &ProfileStore, name: &str) -> CmdResult<ProfilesView> {
@@ -242,10 +248,7 @@ pub fn set_input(
     name: Option<String>,
 ) -> CmdResult<ProfilesView> {
     edit_profile(studio, store, |profile, devices| {
-        let device = devices
-            .iter()
-            .find(|d| d.id == id)
-            .ok_or_else(|| "that device is no longer connected".to_string())?;
+        let device = connected(devices, id)?;
         if let Some(on) = on {
             profile.set_on(device, devices, on);
         }
@@ -264,10 +267,7 @@ pub fn set_camera_audio(
     audio: bool,
 ) -> CmdResult<ProfilesView> {
     edit_profile(studio, store, |profile, devices| {
-        let device = devices
-            .iter()
-            .find(|d| d.id == id)
-            .ok_or_else(|| "that device is no longer connected".to_string())?;
+        let device = connected(devices, id)?;
         if device.camera_mic.is_none() {
             return Err(format!("{} has no microphone of its own", device.name));
         }
@@ -285,10 +285,7 @@ pub fn set_camera_mode(
     mode: Option<VideoMode>,
 ) -> CmdResult<ProfilesView> {
     edit_profile(studio, store, |profile, devices| {
-        let device = devices
-            .iter()
-            .find(|d| d.id == id)
-            .ok_or_else(|| "that device is no longer connected".to_string())?;
+        let device = connected(devices, id)?;
         if let Some(mode) = mode
             && !device.modes.contains(&mode)
         {
@@ -302,10 +299,7 @@ pub fn set_camera_mode(
 /// Add a connected device to the current profile, switched on.
 pub fn add_input(studio: &Studio, store: &ProfileStore, id: &str) -> CmdResult<ProfilesView> {
     edit_profile(studio, store, |profile, devices| {
-        let device = devices
-            .iter()
-            .find(|d| d.id == id)
-            .ok_or_else(|| "that device is no longer connected".to_string())?;
+        let device = connected(devices, id)?;
         profile.add(device, devices);
         Ok(())
     })
@@ -814,11 +808,6 @@ mod tests {
                 .count()
                 >= 3
         );
-    }
-
-    #[test]
-    fn default_folder_is_named_tinybooth() {
-        assert!(default_folder().ends_with("Tinybooth"));
     }
 
     #[test]

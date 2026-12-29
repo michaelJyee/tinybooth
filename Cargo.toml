@@ -23,3 +23,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 tempfile = "3"
+
+# Smaller downloads: about half the size, for a slower release build.
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

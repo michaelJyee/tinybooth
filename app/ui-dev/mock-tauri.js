@@ -133,7 +133,6 @@
 
   const commands = {
     list_devices: () => devices,
-    default_folder: () => "/Users/you/Movies/Tinybooth",
     select_devices: async ({ ids }) => {
       await new Promise((r) => setTimeout(r, 300)); // cameras take a moment to open
       armed = ids;

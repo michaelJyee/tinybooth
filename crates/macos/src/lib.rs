@@ -57,10 +57,6 @@ mod backend {
     }
 
     impl Backend for MacBackend {
-        fn name(&self) -> &'static str {
-            "macos"
-        }
-
         fn kinds(&self) -> &'static [DeviceKind] {
             &[DeviceKind::Camera, DeviceKind::Screen]
         }

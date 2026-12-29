@@ -49,11 +49,6 @@ async fn list_devices(studio: State<'_, SharedStudio>) -> CmdResult<Vec<DeviceVi
 }
 
 #[tauri::command]
-fn default_folder() -> String {
-    commands::default_folder()
-}
-
-#[tauri::command]
 async fn start_recording(
     studio: State<'_, SharedStudio>,
     profiles: State<'_, SharedProfiles>,
@@ -307,7 +302,6 @@ fn main() {
         .manage(profiles)
         .invoke_handler(tauri::generate_handler![
             list_devices,
-            default_folder,
             start_recording,
             stop_recording,
             status,

@@ -25,7 +25,7 @@ pub mod wav;
 
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, OnceLock};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -79,10 +79,6 @@ fn device_name(d: &cpal::Device) -> String {
 }
 
 impl Backend for AudioBackend {
-    fn name(&self) -> &'static str {
-        "cpal"
-    }
-
     fn kinds(&self) -> &'static [DeviceKind] {
         &[DeviceKind::Microphone]
     }
@@ -134,7 +130,7 @@ fn tinybooth_macos_permission(kind: DeviceKind, request: bool) -> Permission {
 }
 
 /// A function the platform crate can install to answer permission questions
-/// for microphones (see `tinybooth_macos::install`).
+/// for microphones (see `native_backends` in `tinybooth-platform`).
 pub type PermissionHook = fn(DeviceKind, bool) -> Permission;
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -371,12 +367,7 @@ impl Writer {
 
 /// Handle messages until the source is closed.
 fn pump(rx: &Receiver<Msg>, writer: &mut Writer) {
-    loop {
-        let msg = match rx.recv_timeout(Duration::from_millis(250)) {
-            Ok(msg) => msg,
-            Err(RecvTimeoutError::Timeout) => continue,
-            Err(RecvTimeoutError::Disconnected) => break,
-        };
+    while let Ok(msg) = rx.recv() {
         match msg {
             Msg::Audio(samples, at) => {
                 let left = writer

@@ -109,11 +109,6 @@ impl SessionManifest {
         self.tracks.iter().filter(|t| t.error.is_none())
     }
 
-    /// Total dropouts across all tracks.
-    pub fn total_dropouts(&self) -> u64 {
-        self.tracks.iter().map(|t| t.dropouts).sum()
-    }
-
     /// Largest difference between track start offsets, in milliseconds —
     /// i.e. how far apart the tracks are before alignment.
     pub fn start_spread_ms(&self) -> Option<f64> {
@@ -229,12 +224,7 @@ mod tests {
         }
         std::fs::write(dir.path().join(FILE_NAME), json.to_string()).unwrap();
         let m = SessionManifest::read(dir.path()).unwrap();
-        assert_eq!(m.total_dropouts(), 0);
-    }
-
-    #[test]
-    fn totals_dropouts() {
-        assert_eq!(sample().total_dropouts(), 2);
+        assert!(m.tracks.iter().all(|t| t.dropouts == 0 && t.lost_ms == 0.0));
     }
 
     #[test]

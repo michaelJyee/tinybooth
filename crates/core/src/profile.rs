@@ -96,10 +96,9 @@ pub fn clean_name(name: &str) -> Option<String> {
 
 /// `~/x` → `/Users/me/x`, so folders typed or saved with `~` work.
 pub fn expand_home(path: &str) -> PathBuf {
-    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
-    match (path.strip_prefix('~'), home) {
+    match (path.strip_prefix('~'), home_dir()) {
         (Some(rest), Some(home)) if rest.is_empty() || rest.starts_with('/') => {
-            PathBuf::from(home).join(rest.trim_start_matches('/'))
+            home.join(rest.trim_start_matches('/'))
         }
         _ => PathBuf::from(path),
     }
@@ -179,19 +178,6 @@ impl Profile {
             }
         }
         named
-    }
-
-    /// The switched-on inputs that are connected, set up as the profile says.
-    /// Unlike [`Profile::recording_devices`], unplugged inputs are skipped.
-    pub fn live_devices(&self, devices: &[DeviceInfo]) -> Vec<DeviceInfo> {
-        let mut live: Vec<DeviceInfo> = self
-            .resolve(devices)
-            .into_iter()
-            .filter(|r| r.input.on)
-            .filter_map(|r| r.device)
-            .collect();
-        live.sort_by_key(|d| (d.kind, d.index));
-        live
     }
 
     /// The switched-on inputs as devices to record, in device order, named.
@@ -464,14 +450,19 @@ fn taken(name: &str) -> Error {
     Error::Profile(format!("a profile called \u{201c}{name}\u{201d} already exists"))
 }
 
+/// The user's home folder.
+pub(crate) fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+}
+
 /// Where Tinybooth keeps its settings.
 pub fn config_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os(CONFIG_ENV).filter(|d| !d.is_empty()) {
         return PathBuf::from(dir);
     }
-    let home = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from);
+    let home = home_dir();
     if cfg!(target_os = "macos") {
         if let Some(home) = home {
             return home.join("Library/Application Support/Tinybooth");
@@ -563,7 +554,7 @@ mod tests {
             p.set_on(&devices[i].clone(), &devices, true);
             p.set_audio(&devices[i].clone(), &devices, true);
         }
-        let live = p.live_devices(&devices);
+        let live = p.recording_devices(&devices).unwrap();
         assert!(!live[0].records_camera_audio(), "cam0 has no mic");
         assert!(live[1].records_camera_audio());
         p.set_on(&devices[1].clone(), &devices, false);
@@ -571,19 +562,6 @@ mod tests {
             p.inputs[1].audio,
             "switched off, it still remembers the audio choice"
         );
-    }
-
-    #[test]
-    fn live_devices_skip_unplugged_inputs() {
-        let all = devices();
-        let profile = podcast(&all);
-        let without_cam1: Vec<_> = all.iter().filter(|d| d.label() != "cam1").cloned().collect();
-        let labels: Vec<_> = profile
-            .live_devices(&without_cam1)
-            .iter()
-            .map(|d| d.label())
-            .collect();
-        assert_eq!(labels, ["cam0", "mic0"]);
     }
 
     #[test]
@@ -635,10 +613,10 @@ mod tests {
         let mut p = Profile::new("Modes");
         p.add(&cam0, &devices);
         p.set_mode(&cam0, &devices, Some(hd));
-        assert_eq!(p.live_devices(&devices)[0].video_mode, Some(hd));
+        assert_eq!(p.recording_devices(&devices).unwrap()[0].video_mode, Some(hd));
         p.set_mode(&cam0, &devices, Some(uhd));
         assert_eq!(
-            p.live_devices(&devices)[0].video_mode,
+            p.recording_devices(&devices).unwrap()[0].video_mode,
             None,
             "not offered: automatic"
         );

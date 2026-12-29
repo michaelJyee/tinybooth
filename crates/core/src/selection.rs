@@ -13,7 +13,6 @@
 //! [`Selector`] is the parsed form, and [`resolve`] turns a list of selectors
 //! into concrete [`DeviceInfo`]s.
 
-use std::fmt;
 use std::str::FromStr;
 
 use crate::device::{DeviceInfo, DeviceKind};
@@ -65,16 +64,6 @@ impl FromStr for Selector {
             }
             Some(r) => Selector::Name(kind, r.to_string()),
         })
-    }
-}
-
-impl fmt::Display for Selector {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Selector::All(k) => write!(f, "{}:all", k.short()),
-            Selector::Index(k, i) => write!(f, "{}:{i}", k.short()),
-            Selector::Name(k, n) => write!(f, "{}:{n}", k.short()),
-        }
     }
 }
 
@@ -190,14 +179,6 @@ mod tests {
             let err = input.parse::<Selector>().unwrap_err();
             assert!(matches!(err, Error::BadSelector { .. }), "{input}: {err}");
             assert!(err.to_string().contains("cam:0"), "error should show an example");
-        }
-    }
-
-    #[test]
-    fn display_round_trips() {
-        for s in ["cam:0", "mic:all", "screen:1", "mic:usb"] {
-            assert_eq!(sel(s).to_string(), s);
-            assert_eq!(sel(&sel(s).to_string()), sel(s));
         }
     }
 

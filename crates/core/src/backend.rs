@@ -86,9 +86,6 @@ pub struct TrackStats {
 /// and screens, the audio backend does microphones. [`CompositeBackend`]
 /// glues several together.
 pub trait Backend: Send + Sync {
-    /// Short name for diagnostics, e.g. `"macos"`.
-    fn name(&self) -> &'static str;
-
     /// Which kinds of device this backend handles.
     fn kinds(&self) -> &'static [DeviceKind];
 
@@ -182,10 +179,6 @@ impl CompositeBackend {
 }
 
 impl Backend for CompositeBackend {
-    fn name(&self) -> &'static str {
-        "composite"
-    }
-
     fn kinds(&self) -> &'static [DeviceKind] {
         &DeviceKind::ALL
     }

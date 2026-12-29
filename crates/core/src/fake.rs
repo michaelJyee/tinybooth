@@ -168,10 +168,6 @@ impl FakeBackend {
 }
 
 impl Backend for FakeBackend {
-    fn name(&self) -> &'static str {
-        "fake"
-    }
-
     fn kinds(&self) -> &'static [DeviceKind] {
         self.kinds
     }

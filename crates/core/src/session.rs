@@ -2,7 +2,7 @@
 //!
 //! The lifecycle is:
 //!
-//! 1. **Open** every device ([`open_all`]). The app does this as soon as you
+//! 1. **Open** every device ([`open_each`]). The app does this as soon as you
 //!    switch a device on, so its preview and health are live; the CLI does it
 //!    right before recording. Opening is the slow part (cameras take ~1 s).
 //! 2. **Begin** ([`begin`]): create a fresh folder named after the current
@@ -51,8 +51,8 @@ impl Track {
     }
 }
 
-/// A session that is currently recording. Call [`ActiveSession::stop`] or
-/// [`ActiveSession::finish`] to end it.
+/// A session that is currently recording. Call [`ActiveSession::finish`] to
+/// end it.
 pub struct ActiveSession {
     dir: PathBuf,
     started_wall: DateTime<Local>,
@@ -81,18 +81,6 @@ impl SessionReport {
     }
 }
 
-/// Open several devices. If one fails, the ones already opened are closed
-/// again and the error is returned.
-pub fn open_all(backend: &dyn Backend, devices: &[DeviceInfo], ctx: &RecordContext) -> Result<Vec<Opened>> {
-    let results = open_each(backend, devices, ctx);
-    let mut opened = Vec::with_capacity(results.len());
-    for result in results {
-        // Returning early drops `opened`, which closes those devices.
-        opened.push(result?);
-    }
-    Ok(opened)
-}
-
 /// Open several devices in parallel, returning each result separately.
 pub fn open_each(backend: &dyn Backend, devices: &[DeviceInfo], ctx: &RecordContext) -> Vec<Result<Opened>> {
     thread::scope(|s| {
@@ -108,21 +96,6 @@ pub fn open_each(backend: &dyn Backend, devices: &[DeviceInfo], ctx: &RecordCont
             })
             .collect()
     })
-}
-
-/// Open `devices` and record them into a new folder under `root`.
-/// (The CLI's path: no previews, devices open only while recording.)
-pub fn start(
-    backend: &dyn Backend,
-    devices: &[DeviceInfo],
-    root: &Path,
-    clock: SharedClock,
-) -> Result<ActiveSession> {
-    if devices.is_empty() {
-        return Err(Error::NothingSelected);
-    }
-    let sources = open_all(backend, devices, &RecordContext::new(clock.clone()))?;
-    begin(sources, root, clock).map_err(|(e, _sources)| e)
 }
 
 /// Start recording already-open sources into a new folder under `root`.
@@ -241,19 +214,6 @@ impl ActiveSession {
         &self.tracks
     }
 
-    /// Current audio levels (see [`Source::level`]), one per track.
-    pub fn levels(&self) -> Vec<(&DeviceInfo, Option<f32>)> {
-        self.tracks
-            .iter()
-            .map(|t| (&t.device, t.source.level()))
-            .collect()
-    }
-
-    /// Stop every track, write `session.json`, and close the devices.
-    pub fn stop(mut self) -> Result<SessionReport> {
-        self.finish()
-    }
-
     /// Stop every track and write `session.json`. The devices stay open;
     /// take them back with [`ActiveSession::into_sources`].
     ///
@@ -343,8 +303,35 @@ mod tests {
     use super::*;
     use crate::backend::Backend;
     use crate::clock::{ManualClock, MonotonicClock};
-    use crate::device::{DeviceKind, assign_indices};
+    use crate::device::assign_indices;
     use crate::fake::FakeBackend;
+
+    /// Open several devices, or none: if one fails, the others are closed.
+    fn open_all(backend: &dyn Backend, devices: &[DeviceInfo]) -> Result<Vec<Opened>> {
+        let ctx = RecordContext::new(MonotonicClock::shared());
+        open_each(backend, devices, &ctx).into_iter().collect()
+    }
+
+    /// Open `devices` and record them.
+    fn start(
+        backend: &dyn Backend,
+        devices: &[DeviceInfo],
+        root: &Path,
+        clock: SharedClock,
+    ) -> Result<ActiveSession> {
+        let ctx = RecordContext::new(clock.clone());
+        let sources = open_each(backend, devices, &ctx)
+            .into_iter()
+            .collect::<Result<_>>()?;
+        begin(sources, root, clock).map_err(|(e, _sources)| e)
+    }
+
+    impl ActiveSession {
+        /// Finish and close the devices.
+        fn stop(mut self) -> Result<SessionReport> {
+            self.finish()
+        }
+    }
 
     fn all_devices(backend: &FakeBackend) -> Vec<DeviceInfo> {
         assign_indices(backend.devices().unwrap())
@@ -452,8 +439,7 @@ mod tests {
         let log = backend.log();
         let devices = all_devices(&backend);
         let root = tempfile::tempdir().unwrap();
-        let ctx = RecordContext::new(MonotonicClock::shared());
-        let sources = open_all(&backend, &devices[..3], &ctx).unwrap();
+        let sources = open_all(&backend, &devices[..3]).unwrap();
 
         let (err, sources) = begin(sources, root.path(), MonotonicClock::shared())
             .err()
@@ -478,8 +464,7 @@ mod tests {
         let log = backend.log();
         let devices = all_devices(&backend);
         let root = tempfile::tempdir().unwrap();
-        let ctx = RecordContext::new(MonotonicClock::shared());
-        let sources = open_all(&backend, &devices[..2], &ctx).unwrap();
+        let sources = open_all(&backend, &devices[..2]).unwrap();
 
         let mut first = begin(sources, root.path(), MonotonicClock::shared())
             .ok()
@@ -590,23 +575,6 @@ mod tests {
         };
         assert_eq!(log.count("stop"), 2);
         assert!(dir.join("session.json").exists());
-    }
-
-    #[test]
-    fn reports_levels_for_microphones_only() {
-        let backend = FakeBackend::demo();
-        let devices = all_devices(&backend);
-        let root = tempfile::tempdir().unwrap();
-        let session = start(&backend, &devices, root.path(), MonotonicClock::shared()).unwrap();
-        for (device, level) in session.levels() {
-            assert_eq!(
-                level.is_some(),
-                device.kind == DeviceKind::Microphone,
-                "{}",
-                device.label()
-            );
-        }
-        session.stop().unwrap();
     }
 
     #[test]

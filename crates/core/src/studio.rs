@@ -15,7 +15,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, TryLockError};
+use std::sync::{Mutex, MutexGuard, TryLockError};
 
 use serde::Serialize;
 
@@ -26,6 +26,7 @@ use crate::error::{Error, Result};
 use crate::health::Health;
 use crate::level::meter_fraction;
 use crate::preview::Preview;
+use crate::profile::home_dir;
 use crate::selection::{self, Selector};
 use crate::session::{self, ActiveSession, Opened, SessionReport};
 
@@ -110,8 +111,17 @@ impl Studio {
         self.backend.as_ref()
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, State> {
+    fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Like [`Studio::lock`], but `None` straight away if the studio is busy.
+    fn try_lock(&self) -> Option<MutexGuard<'_, State>> {
+        match self.state.try_lock() {
+            Ok(state) => Some(state),
+            Err(TryLockError::Poisoned(p)) => Some(p.into_inner()),
+            Err(TryLockError::WouldBlock) => None,
+        }
     }
 
     fn context(&self) -> RecordContext {
@@ -126,20 +136,6 @@ impl Studio {
     /// Resolve `cam:0`-style selectors against the connected devices.
     pub fn resolve(&self, selectors: &[Selector]) -> Result<Vec<DeviceInfo>> {
         selection::resolve(selectors, &self.devices()?)
-    }
-
-    /// Look up devices by their backend ids (what the app sends).
-    pub fn resolve_ids(&self, ids: &[String]) -> Result<Vec<DeviceInfo>> {
-        let devices = self.devices()?;
-        ids.iter()
-            .map(|id| {
-                devices
-                    .iter()
-                    .find(|d| &d.id == id)
-                    .cloned()
-                    .ok_or_else(|| Error::Backend(format!("device `{id}` is no longer connected")))
-            })
-            .collect()
     }
 
     /// Make sure the OS allows using `kind`, asking the user if they haven't
@@ -279,14 +275,6 @@ impl Studio {
         report
     }
 
-    /// Switch every device off (closing cameras and microphones).
-    pub fn release(&self) {
-        let mut state = self.lock();
-        if state.session.is_none() {
-            state.armed.clear();
-        }
-    }
-
     pub fn is_recording(&self) -> bool {
         self.lock().session.is_some()
     }
@@ -326,11 +314,7 @@ impl Studio {
     /// The newest preview image of a switched-on device. Never waits: returns
     /// `None` if the studio is busy opening devices.
     pub fn preview(&self, id: &str) -> Option<Preview> {
-        let state = match self.state.try_lock() {
-            Ok(state) => state,
-            Err(TryLockError::Poisoned(p)) => p.into_inner(),
-            Err(TryLockError::WouldBlock) => return None,
-        };
+        let state = self.try_lock()?;
         let from_session = state
             .session
             .iter()
@@ -352,15 +336,11 @@ impl Studio {
     /// Never waits: if the studio is busy opening devices, it returns a
     /// [`Status`] with `busy: true` straight away.
     pub fn status(&self) -> Status {
-        let state = match self.state.try_lock() {
-            Ok(state) => state,
-            Err(TryLockError::Poisoned(p)) => p.into_inner(),
-            Err(TryLockError::WouldBlock) => {
-                return Status {
-                    busy: true,
-                    ..Status::default()
-                };
-            }
+        let Some(state) = self.try_lock() else {
+            return Status {
+                busy: true,
+                ..Status::default()
+            };
         };
         match state.session.as_ref() {
             None => Status {
@@ -421,15 +401,12 @@ pub fn permission_hint(kind: DeviceKind) -> String {
 /// The default place recordings go: `~/Movies/Tinybooth` on macOS,
 /// `~/Videos/Tinybooth` elsewhere, or `./Tinybooth` if there's no home folder.
 pub fn default_output_root() -> PathBuf {
-    let home = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from);
     let folder = if cfg!(target_os = "macos") {
         "Movies"
     } else {
         "Videos"
     };
-    match home {
+    match home_dir() {
         Some(home) => home.join(folder).join("Tinybooth"),
         None => PathBuf::from("Tinybooth"),
     }
@@ -546,7 +523,7 @@ mod tests {
         let labels: Vec<_> = studio.status().tracks.iter().map(|t| t.label.clone()).collect();
         assert_eq!(labels, ["mic1", "cam2"], "caller's order is kept");
 
-        studio.release();
+        studio.select(&[]).unwrap();
         assert!(studio.status().tracks.is_empty());
         assert_eq!(log.count("close"), 3);
     }
@@ -619,7 +596,6 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         studio.start(&ids(&studio, &["mic0"]), root.path()).unwrap();
         assert!(matches!(studio.select(&[]), Err(Error::AlreadyRecording)));
-        studio.release(); // ignored while recording
         assert_eq!(studio.status().tracks.len(), 1);
         studio.stop().unwrap();
     }
@@ -734,19 +710,6 @@ mod tests {
         let studio = studio();
         let _held = studio.state.lock().unwrap();
         assert!(studio.status().busy);
-    }
-
-    #[test]
-    fn resolves_devices_by_id() {
-        let studio = studio();
-        let found = studio
-            .resolve_ids(&["fake-mic-2".into(), "fake-cam-0".into()])
-            .unwrap();
-        assert_eq!(
-            found.iter().map(|d| d.label()).collect::<Vec<_>>(),
-            ["mic2", "cam0"]
-        );
-        assert!(studio.resolve_ids(&["gone".into()]).is_err());
     }
 
     #[test]

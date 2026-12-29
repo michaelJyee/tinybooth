@@ -178,11 +178,6 @@ impl GapDetector {
         self.expected_next = Some(self.expected_next.map_or(end, |e| e.max(end)));
         gap
     }
-
-    /// Forget the previous chunk (e.g. after a pause).
-    pub fn reset(&mut self) {
-        self.expected_next = None;
-    }
 }
 
 #[derive(Debug)]
@@ -483,13 +478,11 @@ mod tests {
     }
 
     #[test]
-    fn gap_detector_ignores_duplicates_and_resets() {
+    fn gap_detector_ignores_duplicates() {
         let mut d = GapDetector::new(ms(5));
         d.observe(ms(100), ms(10));
         assert_eq!(d.observe(ms(100), ms(10)), None, "same chunk twice");
         assert_eq!(d.observe(ms(95), ms(10)), None, "out of order");
-        d.reset();
-        assert_eq!(d.observe(ms(5000), ms(10)), None, "no gap right after reset");
     }
 
     #[test]

@@ -30,13 +30,13 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{AnyThread, DefinedClass, define_class, msg_send};
 use objc2_av_foundation::{
-    AVCaptureConnection, AVCaptureDevice, AVCaptureDeviceDiscoverySession, AVCaptureDeviceInput,
-    AVCaptureDevicePosition, AVCaptureDeviceTypeBuiltInWideAngleCamera, AVCaptureDeviceTypeExternal,
-    AVCaptureDeviceTypeMicrophone, AVCaptureFileOutput, AVCaptureFileOutputRecordingDelegate,
-    AVCaptureMovieFileOutput, AVCaptureOutput, AVCaptureSession, AVCaptureSessionPreset,
-    AVCaptureSessionPreset1920x1080, AVCaptureSessionPresetHigh, AVCaptureVideoDataOutput,
-    AVCaptureVideoDataOutputSampleBufferDelegate, AVErrorRecordingSuccessfullyFinishedKey, AVMediaTypeAudio,
-    AVMediaTypeVideo,
+    AVCaptureConnection, AVCaptureDevice, AVCaptureDeviceDiscoverySession, AVCaptureDeviceFormat,
+    AVCaptureDeviceInput, AVCaptureDevicePosition, AVCaptureDeviceTypeBuiltInWideAngleCamera,
+    AVCaptureDeviceTypeExternal, AVCaptureDeviceTypeMicrophone, AVCaptureFileOutput,
+    AVCaptureFileOutputRecordingDelegate, AVCaptureMovieFileOutput, AVCaptureOutput, AVCaptureSession,
+    AVCaptureSessionPreset, AVCaptureSessionPreset1920x1080, AVCaptureSessionPresetHigh,
+    AVCaptureVideoDataOutput, AVCaptureVideoDataOutputSampleBufferDelegate,
+    AVErrorRecordingSuccessfullyFinishedKey, AVMediaTypeAudio, AVMediaTypeVideo,
 };
 use objc2_core_media::{CMSampleBuffer, CMTime, CMVideoFormatDescriptionGetDimensions};
 use objc2_core_video::{
@@ -67,7 +67,7 @@ const GAP_FRAMES: f64 = 2.5;
 /// Assumed frame rate when the camera doesn't say.
 const DEFAULT_FPS: f64 = 30.0;
 /// `kCVPixelFormatType_32BGRA`.
-const BGRA: u32 = 0x4247_5241;
+pub(crate) const BGRA: u32 = 0x4247_5241;
 
 /// List connected cameras (built-in, USB/UVC, and Continuity cameras), each
 /// with its own built-in microphone if it has one.
@@ -88,7 +88,7 @@ pub fn list() -> Vec<DeviceInfo> {
             .devices()
             .iter()
             .map(|d| {
-                let dims = CMVideoFormatDescriptionGetDimensions(&d.activeFormat().formatDescription());
+                let (width, height) = dimensions(&d.activeFormat());
                 DeviceInfo {
                     modes: modes(&d),
                     ..DeviceInfo::new(
@@ -96,7 +96,7 @@ pub fn list() -> Vec<DeviceInfo> {
                         DeviceKind::Camera,
                         d.localizedName().to_string(),
                     )
-                    .with_detail(format!("{}x{}", dims.width, dims.height))
+                    .with_detail(format!("{width}x{height}"))
                 }
             })
             .map(|mut camera| {
@@ -107,20 +107,22 @@ pub fn list() -> Vec<DeviceInfo> {
     }
 }
 
+/// A camera format's `(width, height)` in pixels.
+fn dimensions(format: &AVCaptureDeviceFormat) -> (u32, u32) {
+    // SAFETY: plain property reads.
+    let dims = unsafe { CMVideoFormatDescriptionGetDimensions(&format.formatDescription()) };
+    (dims.width.max(0) as u32, dims.height.max(0) as u32)
+}
+
 /// The resolutions and frame rates `device` offers.
 fn modes(device: &AVCaptureDevice) -> Vec<VideoMode> {
     // SAFETY: plain property reads.
     unsafe {
         let mut found = Vec::new();
         for format in device.formats().iter() {
-            let dims = CMVideoFormatDescriptionGetDimensions(&format.formatDescription());
+            let (width, height) = dimensions(&format);
             for range in format.videoSupportedFrameRateRanges().iter() {
-                found.push((
-                    dims.width.max(0) as u32,
-                    dims.height.max(0) as u32,
-                    range.minFrameRate(),
-                    range.maxFrameRate(),
-                ));
+                found.push((width, height, range.minFrameRate(), range.maxFrameRate()));
             }
         }
         tinybooth_core::device::video_modes(found)
@@ -142,8 +144,7 @@ unsafe fn apply_mode(device: &AVCaptureDevice, info: &DeviceInfo, mode: VideoMod
         let wanted = f64::from(mode.fps);
         let mut best = None;
         for format in device.formats().iter() {
-            let dims = CMVideoFormatDescriptionGetDimensions(&format.formatDescription());
-            if dims.width.max(0) as u32 != mode.width || dims.height.max(0) as u32 != mode.height {
+            if dimensions(&format) != (mode.width, mode.height) {
                 continue;
             }
             // The range that covers the rate, allowing 29.97 for "30".
@@ -549,11 +550,7 @@ impl CameraCapture {
             // session re-apply its own choice of format.
             let (width, height) = match device.video_mode {
                 Some(mode) => (mode.width, mode.height),
-                None => {
-                    let dims =
-                        CMVideoFormatDescriptionGetDimensions(&av_device.activeFormat().formatDescription());
-                    (dims.width.max(0) as u32, dims.height.max(0) as u32)
-                }
+                None => dimensions(&av_device.activeFormat()),
             };
             let (pw, ph) = preview::preview_size(width, height);
             frames.setVideoSettings(Some(&small_bgra_settings(pw, ph)));
@@ -583,13 +580,10 @@ impl CameraCapture {
             };
             feed.set_fps(fps);
 
-            let dims = CMVideoFormatDescriptionGetDimensions(&av_device.activeFormat().formatDescription());
+            let (width, height) = dimensions(&av_device.activeFormat());
             Ok(CameraCapture {
                 resolution: format!(
-                    "{}x{} @ {:.0} fps{}",
-                    dims.width,
-                    dims.height,
-                    fps,
+                    "{width}x{height} @ {fps:.0} fps{}",
                     if device.records_camera_audio() {
                         " + audio"
                     } else {
