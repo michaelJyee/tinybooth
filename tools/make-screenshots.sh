@@ -83,7 +83,7 @@ cat > "$work/add-screen.html" <<HTML
 <!doctype html>
 <link rel="stylesheet" href="window.css">
 <div class="window" style="left:40px;top:30px;width:700px;height:800px">
-  <iframe src="file://$ui#podcast&addscreen-pick"></iframe><i></i></div>
+  <iframe src="file://$ui#podcast&phone&addscreen-pick"></iframe><i></i></div>
 HTML
 render add-screen 780 890
 echo "made screenshots in docs/images"

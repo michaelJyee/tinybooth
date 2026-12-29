@@ -84,7 +84,7 @@ Not showing up? See the [guide](docs/GUIDE.md#using-the-app).
 - **A command line too:** `tinybooth record cam mic`.
 
 <p align="center">
-  <img src="docs/images/add-screen.png" width="600" alt="The Add screen capture dialog, with an external display and Safari selected">
+  <img src="docs/images/add-screen.png" width="600" alt="The Add screen capture dialog: displays, a plugged-in iPhone and iPad, and applications, with an external display, the iPhone and Safari selected">
 </p>
 
 ## Learn more

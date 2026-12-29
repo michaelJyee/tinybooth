@@ -14,7 +14,7 @@
 //   #record                         start recording right after loading
 //   #fast=20                        recordings run 20 times as fast (to fill the tracks)
 //   #saved                          record ~4 s, then stop (shows the result)
-//   #phone                          an iPhone is plugged in
+//   #phone                          an iPhone and an iPad are plugged in
 //   #intro                          play the intro (#intro=1200: stand still at 1.2 s)
 //   #dark                           switch to dark mode
 //   #failed                         with #saved: one track failed
@@ -47,7 +47,10 @@
     ["app:us.zoom.xos", "screen", 10, "zoom.us", "2 windows", "zoom.us"],
     ["win:us.zoom.xos:41", "screen", 11, "zoom.us \u2014 Meeting", "1600×1000", "zoom.us", "Meeting"],
     ["win:us.zoom.xos:42", "screen", 12, "zoom.us \u2014 Chat", "420×700", "zoom.us", "Chat"],
-    ...(opts.has("phone") ? [["phone:fake", "screen", 13, "My iPhone", "Plugged in"]] : []),
+    ...(opts.has("phone") ? [
+      ["phone:fake", "screen", 13, "My iPhone", "Plugged in"],
+      ["phone:fake-pad", "screen", 14, "My iPad", "Plugged in"],
+    ] : []),
   ].map(([id, kind, index, name, detail, app = null, window = null]) => ({
     id, kind, name, detail, app, window,
     phone: id.startsWith("phone:"),
@@ -332,7 +335,7 @@
     }, 500));
   }
   // #addscreen: open the "Add screen capture" dialog; #addscreen-pick also
-  // ticks the external display and Safari; #addscreen-done adds them, with
+  // ticks the external display, the iPhone and Safari; #addscreen-done adds them, with
   // Safari's "Show notes" window chosen.
   if (opts.has("addscreen") || opts.has("addscreen-pick") || opts.has("addscreen-done")) {
     window.addEventListener("load", () => setTimeout(() => {
@@ -341,6 +344,8 @@
         setTimeout(() => {
           document.querySelector('[data-pick="fake-screen-1"]').click();
           document.querySelector('[data-pick="app:com.apple.Safari"]').click();
+          document.querySelector('[data-pick="phone:fake"]')?.click(); // with #phone
+          document.getElementById("sheet-body").scrollTop = 0;
           if (opts.has("addscreen-done")) {
             const select = document.querySelector('[data-window-of="app:com.apple.Safari"]');
             select.value = "win:com.apple.Safari:31";
