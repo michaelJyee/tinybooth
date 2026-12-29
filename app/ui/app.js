@@ -459,7 +459,12 @@ function describeHealth(device, track) {
   if (h.reason) parts.push(capitalize(h.reason));
   else if (h.rate != null && device.kind === "camera") parts.push(`${Math.round(h.rate)} fps`);
   else if (h.rate != null && device.kind === "microphone") parts.push(`${(h.rate / 1000).toFixed(1)} kHz`);
-  if (h.bits_per_second) parts.push(formatBits(h.bits_per_second));
+  else if (h.max_rate != null && h.level !== "unknown") {
+    // Screens have no steady rate: a new frame only comes when something changes.
+    if (!h.bits_per_second && device.detail) parts.push(device.detail);
+    parts.push(`up to ${Math.round(h.max_rate)} fps`);
+  }
+  if (h.bits_per_second) parts.push(formatBits(h.bits_per_second).replace(" ", "\u00a0")); // kept on one line
   if (h.dropouts) parts.push(plural(h.dropouts, "drop"));
   if (parts.length === 0) parts.push(h.level === "unknown" ? "Starting…" : (device.detail || "Ready"));
   return parts.join(" · ");

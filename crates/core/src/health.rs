@@ -60,6 +60,10 @@ pub struct Health {
     pub rate: Option<f32>,
     /// What `rate` should be, if known.
     pub expected_rate: Option<f32>,
+    /// The most frames per second this source records, for sources without a
+    /// steady rate: a screen only sends a frame when something on it changes.
+    /// For display only; it doesn't affect `level`.
+    pub max_rate: Option<f32>,
     /// Measured data rate in bits per second.
     pub bits_per_second: Option<u64>,
     /// Number of gaps detected since the source was opened.
@@ -76,6 +80,7 @@ impl Health {
             level: HealthLevel::Unknown,
             rate: None,
             expected_rate: None,
+            max_rate: None,
             bits_per_second: None,
             dropouts: 0,
             lost_ms: 0.0,
@@ -195,6 +200,8 @@ struct Inner {
     backlog: AtomicU64,
     /// `f32` bits; 0 = unknown.
     expected_rate: AtomicU64,
+    /// `f32` bits; 0 = not set.
+    max_rate: AtomicU64,
     error: Mutex<Option<String>>,
     window: Mutex<Window>,
 }
@@ -229,6 +236,7 @@ impl HealthMeter {
             last_data: AtomicU64::new(NEVER),
             backlog: AtomicU64::new(0),
             expected_rate: AtomicU64::new(0),
+            max_rate: AtomicU64::new(0),
             error: Mutex::new(None),
             window: Mutex::new(Window {
                 started: created,
@@ -246,6 +254,11 @@ impl HealthMeter {
         self.0
             .expected_rate
             .store(rate.to_bits() as u64, Ordering::Relaxed);
+    }
+
+    /// The most frames per second this source records (see [`Health::max_rate`]).
+    pub fn set_max_rate(&self, rate: f32) {
+        self.0.max_rate.store(rate.to_bits() as u64, Ordering::Relaxed);
     }
 
     /// `n` frames (or audio sample-frames) arrived.
@@ -318,8 +331,9 @@ impl HealthMeter {
             (w.rate, w.bits_per_second)
         };
 
-        let expected = f32::from_bits(inner.expected_rate.load(Ordering::Relaxed) as u32);
-        let expected_rate = (expected > 0.0).then_some(expected);
+        let known =
+            |rate: &AtomicU64| Some(f32::from_bits(rate.load(Ordering::Relaxed) as u32)).filter(|r| *r > 0.0);
+        let expected_rate = known(&inner.expected_rate);
         let observation = Observation {
             error: inner.error.lock().unwrap_or_else(|p| p.into_inner()).clone(),
             since_last_drop: since(&inner.last_drop),
@@ -335,6 +349,7 @@ impl HealthMeter {
             level,
             rate: observation.rate,
             expected_rate,
+            max_rate: known(&inner.max_rate),
             bits_per_second,
             dropouts,
             lost_ms: lost.as_secs_f64() * 1000.0,
@@ -492,6 +507,17 @@ mod tests {
         assert_eq!(h.level, HealthLevel::Good);
         assert_eq!(h.rate, Some(30.0));
         assert_eq!(h.bits_per_second, Some(240_000));
+    }
+
+    #[test]
+    fn max_rate_is_reported_but_never_makes_a_still_screen_struggle() {
+        let clock = Arc::new(ManualClock::new());
+        let meter = HealthMeter::new(clock.clone());
+        meter.set_max_rate(30.0);
+        clock.set(ms(5000)); // no frames at all: nothing on the screen changed
+        let h = meter.snapshot();
+        assert_eq!(h.level, HealthLevel::Good);
+        assert_eq!((h.rate, h.max_rate), (None, Some(30.0)));
     }
 
     #[test]

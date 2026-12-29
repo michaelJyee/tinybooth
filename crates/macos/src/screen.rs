@@ -126,6 +126,7 @@ pub fn open(device: &DeviceInfo, ctx: &RecordContext) -> Result<Box<dyn Source>>
     }
     let target = Target::parse(&device.id).ok_or_else(|| Error::device(device, "invalid screen id"))?;
     let health = HealthMeter::new(ctx.clock.clone());
+    health.set_max_rate(FPS as f32);
     let preview = PreviewSlot::new();
     preview.set_enabled(ctx.previews);
     let device_for_thread = device.clone();

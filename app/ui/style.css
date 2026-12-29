@@ -380,6 +380,13 @@ body.recording .row.missing { display: none; }
   padding-left: 8px;
   flex: none;
 }
+/* Narrow window: the status gets the whole width, the line goes below it. */
+@media (max-width: 600px) {
+  .health { flex-wrap: wrap; align-items: flex-start; }
+  .health .dot { margin-top: 5px; }
+  .health-text { flex: 1 1 calc(100% - 14px); white-space: normal; }
+  .spark { margin-left: 14px; padding-left: 0; }
+}
 
 /* Small preview of a switched-on camera or screen, right of the name, with
    a thin note under it. */

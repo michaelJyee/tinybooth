@@ -123,6 +123,7 @@
       level,
       rate: expected && (level === "struggling" ? expected * 0.7 : expected),
       expected_rate: expected,
+      max_rate: d.kind === "screen" ? 30 : null,
       bits_per_second: bits,
       dropouts: level === "dropping" ? 3 : 0,
       lost_ms: level === "dropping" ? 99 : 0,

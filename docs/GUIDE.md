@@ -123,7 +123,9 @@ command line. You can back them up or copy them to another Mac.
 
 The text next to the light shows what's being captured, for example
 `30 fps · 8.1 Mb/s` for a recording camera or `48.0 kHz · 1.5 Mb/s` for a
-microphone. Every dropout during a recording is also counted in the result
+microphone. A screen shows `up to 30 fps`: macOS only sends a new frame when
+something on the screen changes, so a still slide records far fewer, and
+nothing is lost. Every dropout during a recording is also counted in the result
 card and in `session.json` (`dropouts`, `lost_ms`).
 
 While recording, each input also gets a thin line graph of its data rate over

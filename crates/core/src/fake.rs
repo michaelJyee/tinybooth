@@ -329,6 +329,7 @@ impl Source for FakeSource {
             level: self.health_level,
             rate: rate.map(|r| if slow { r * 0.7 } else { r }),
             expected_rate: rate,
+            max_rate: (self.device.kind == DeviceKind::Screen).then_some(30.0),
             bits_per_second: bits,
             dropouts: dropouts + u64::from(self.health_level == HealthLevel::Dropping) * 3,
             lost_ms: dropouts as f64 * 33.0,
