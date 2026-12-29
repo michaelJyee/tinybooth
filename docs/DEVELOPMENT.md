@@ -20,7 +20,8 @@ The plain `cargo` equivalents are `cargo test --workspace`, `cargo clippy
 - **UI without Rust.** `tools/preview-ui.sh` builds a browser-only preview of
   the app's interface with fake devices. Open the printed file in any browser.
 - **README screenshots.** `tools/make-screenshots.sh` remakes them from that
-  preview (needs Google Chrome).
+  preview (needs Google Chrome). `node tools/make-illustration.mjs` remakes
+  the "each track gets its own file" picture.
 - **New to Rust?** [`docs/ARCHITECTURE.md`](ARCHITECTURE.md) explains
   how the project fits together and the Rust you need to read it.
 

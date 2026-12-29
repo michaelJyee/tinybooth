@@ -1,0 +1,219 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 506" width="960" height="506" role="img" aria-label="Two cameras, two microphones and a screen each go through Tinybooth into their own file">
+<rect width="960" height="506" rx="18" fill="#17171a"/>
+<text x="32" y="42" font-size="13" fill="#9a9aa3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-weight="600" letter-spacing="1">WHAT YOU RECORD</text>
+<text x="668" y="42" font-size="13" fill="#9a9aa3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-weight="600" letter-spacing="1">WHAT YOU GET</text>
+<rect x="372" y="14" width="158" height="478" rx="16" fill="#232328" stroke="#3a3a42"/>
+<path d="M262 105.5H640" stroke="#5b9dff" stroke-width="2.5" stroke-linecap="round" opacity=".45"/><circle cx="302" cy="105.5" r="4.5" fill="#5b9dff">
+    <animate attributeName="cx" from="262" to="640" dur="3.6s" begin="0.00s" repeatCount="indefinite"/></circle><circle cx="428" cy="105.5" r="4.5" fill="#5b9dff">
+    <animate attributeName="cx" from="262" to="640" dur="3.6s" begin="-1.20s" repeatCount="indefinite"/></circle><circle cx="554" cy="105.5" r="4.5" fill="#5b9dff">
+    <animate attributeName="cx" from="262" to="640" dur="3.6s" begin="-2.40s" repeatCount="indefinite"/></circle>
+  <path d="M641 98.5l9 7l-9 7" fill="none" stroke="#5b9dff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <clipPath id="c0s"><rect x="32" y="74" width="112" height="63" rx="8"/></clipPath>
+  <g clip-path="url(#c0s)"><rect x="32" y="74" width="112" height="63" fill="#2a2a30"/><svg x="32" y="74" width="112" height="63" viewBox="0 0 320 180"><defs><linearGradient id="s0-a" x2="1" y2="1"><stop stop-color="#54616f"/><stop offset="1" stop-color="#2e3641"/></linearGradient>
+      <radialGradient id="s0-b"><stop stop-color="#ffd58a" stop-opacity=".75"/><stop offset="1" stop-color="#ffd58a" stop-opacity="0"/></radialGradient></defs>
+      <rect x="0" y="0" width="320" height="180" rx="0" fill="url(#s0-a)" />
+      <rect x="188" y="54" width="112" height="5" rx="0" fill="#8a623f" /><rect x="188" y="104" width="112" height="5" rx="0" fill="#8a623f" />
+      <rect x="196" y="30" width="7" height="24" rx="1" fill="#c8553d" /><rect x="204" y="34" width="7" height="20" rx="1" fill="#e8c07d" /><rect x="212" y="28" width="7" height="26" rx="1" fill="#588b8b" /><rect x="220" y="32" width="7" height="22" rx="1" fill="#f2efe6" /><rect x="228" y="29" width="7" height="25" rx="1" fill="#7a5c8e" /><rect x="250" y="31" width="7" height="23" rx="1" fill="#588b8b" /><rect x="258" y="28" width="7" height="26" rx="1" fill="#e8c07d" /><rect x="266" y="33" width="7" height="21" rx="1" fill="#c8553d" />
+      <rect x="262" y="84" width="20" height="20" rx="3" fill="#d98f5f" /><circle cx="266" cy="78" r="9" fill="#5f9466" /><circle cx="278" cy="76" r="10" fill="#6faa77" />
+      <circle cx="48" cy="62" r="62" fill="url(#s0-b)" /><path d="M34 46H62L70 74H26Z" fill="#ffe2a8"/><rect x="46" y="74" width="4" height="110" rx="0" fill="#23272e" />
+      <g transform="translate(146 0)">
+      <g transform="translate(0 0)"></g>
+      <path d="M-68 190C-68 142 -46 128 -16 121H16C46 128 68 142 68 190Z" fill="#2f5d8c"/>
+      <path d="M-18 120C-12 136 12 136 18 120L12 117H-12Z" fill="#234869"/>
+      <path d="M-11 92H11V120C6 129 -6 129 -11 120Z" fill="#cf9169"/>
+      <g transform="translate(0 0)">
+        <circle cx="-26" cy="70" r="5.5" fill="#cf9169" /><circle cx="26" cy="70" r="5.5" fill="#cf9169" />
+        <path d="M-26 60C-26 34 26 34 26 60C27 90 14 104 0 104C-14 104 -27 90 -26 60Z" fill="#e9b48f"/>
+        <path d="M-25 70C-24 98 -12 106 0 106C12 106 24 98 25 70C21 80 14 82 9 80C4 78 -4 78 -9 80C-14 82 -21 80 -25 70Z" fill="#3a2a22"/>
+        <circle cx="-11" cy="66" r="2.6" fill="#23252b" /><circle cx="11" cy="66" r="2.6" fill="#23252b" />
+        <path d="M-16 57Q-11 54 -6 57M6 57Q11 54 16 57" stroke="#3a2a22" stroke-width="2.4" fill="none" stroke-linecap="round"/>
+        <path d="M0 68Q4 76 -1 77" stroke="#cf9169" stroke-width="2.2" fill="none" stroke-linecap="round"/>
+        <path d="M-8 86Q0 94 8 86Z" fill="#fff" stroke="#a4483f" stroke-width="1.6" stroke-linejoin="round"/>
+        <g fill="none" stroke="#23252b" stroke-width="2"><rect x="-19" y="60" width="16" height="12" rx="5"/><rect x="3" y="60" width="16" height="12" rx="5"/><path d="M-3 65H3"/></g><path d="M-26 62C-31 32 -10 24 6 27C24 28 30 42 26 62C24 56 22 52 20 49C8 52 -10 50 -19 47C-23 52 -25 57 -26 62Z" fill="#3a2a22"/>
+        <path d="M-29 66C-32 16 32 16 29 66" stroke="#2b2d34" stroke-width="5" fill="none"/>
+        <rect x="-35" y="58" width="11" height="24" rx="5" fill="#2b2d34" /><rect x="24" y="58" width="11" height="24" rx="5" fill="#2b2d34" />
+      </g></g>
+    <g transform="translate(152 0) scale(1 1)">
+      <path d="M100 190L74 132L30 138" stroke="#1b1c20" stroke-width="5" fill="none" stroke-linejoin="round"/>
+      <g transform="rotate(-14 20 134)"><rect x="2" y="123" width="38" height="20" rx="9" fill="#2a2c32" /><rect x="2" y="123" width="15" height="20" rx="9" fill="#4a4d57" />
+      <rect x="24" y="123" width="2.5" height="20" rx="0" fill="#e5484d" /></g>
+    </g></svg></g>
+  <rect x="32" y="74" width="112" height="63" rx="8" fill="none" stroke="#4a4a52" stroke-width="1"/>
+  <text x="158" y="103.5" font-size="16" fill="#f2f2f4" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-weight="600">Host</text><text x="158" y="122.5" font-size="13" fill="#9a9aa3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" >Camera</text>
+  <clipPath id="c0f"><rect x="668" y="74" width="112" height="63" rx="8"/></clipPath>
+  <g clip-path="url(#c0f)"><rect x="668" y="74" width="112" height="63" fill="#2a2a30"/><svg x="668" y="74" width="112" height="63" viewBox="0 0 320 180"><defs><linearGradient id="s1-a" x2="1" y2="1"><stop stop-color="#54616f"/><stop offset="1" stop-color="#2e3641"/></linearGradient>
+      <radialGradient id="s1-b"><stop stop-color="#ffd58a" stop-opacity=".75"/><stop offset="1" stop-color="#ffd58a" stop-opacity="0"/></radialGradient></defs>
+      <rect x="0" y="0" width="320" height="180" rx="0" fill="url(#s1-a)" />
+      <rect x="188" y="54" width="112" height="5" rx="0" fill="#8a623f" /><rect x="188" y="104" width="112" height="5" rx="0" fill="#8a623f" />
+      <rect x="196" y="30" width="7" height="24" rx="1" fill="#c8553d" /><rect x="204" y="34" width="7" height="20" rx="1" fill="#e8c07d" /><rect x="212" y="28" width="7" height="26" rx="1" fill="#588b8b" /><rect x="220" y="32" width="7" height="22" rx="1" fill="#f2efe6" /><rect x="228" y="29" width="7" height="25" rx="1" fill="#7a5c8e" /><rect x="250" y="31" width="7" height="23" rx="1" fill="#588b8b" /><rect x="258" y="28" width="7" height="26" rx="1" fill="#e8c07d" /><rect x="266" y="33" width="7" height="21" rx="1" fill="#c8553d" />
+      <rect x="262" y="84" width="20" height="20" rx="3" fill="#d98f5f" /><circle cx="266" cy="78" r="9" fill="#5f9466" /><circle cx="278" cy="76" r="10" fill="#6faa77" />
+      <circle cx="48" cy="62" r="62" fill="url(#s1-b)" /><path d="M34 46H62L70 74H26Z" fill="#ffe2a8"/><rect x="46" y="74" width="4" height="110" rx="0" fill="#23272e" />
+      <g transform="translate(146 0)">
+      <g transform="translate(0 0)"></g>
+      <path d="M-68 190C-68 142 -46 128 -16 121H16C46 128 68 142 68 190Z" fill="#2f5d8c"/>
+      <path d="M-18 120C-12 136 12 136 18 120L12 117H-12Z" fill="#234869"/>
+      <path d="M-11 92H11V120C6 129 -6 129 -11 120Z" fill="#cf9169"/>
+      <g transform="translate(0 0)">
+        <circle cx="-26" cy="70" r="5.5" fill="#cf9169" /><circle cx="26" cy="70" r="5.5" fill="#cf9169" />
+        <path d="M-26 60C-26 34 26 34 26 60C27 90 14 104 0 104C-14 104 -27 90 -26 60Z" fill="#e9b48f"/>
+        <path d="M-25 70C-24 98 -12 106 0 106C12 106 24 98 25 70C21 80 14 82 9 80C4 78 -4 78 -9 80C-14 82 -21 80 -25 70Z" fill="#3a2a22"/>
+        <circle cx="-11" cy="66" r="2.6" fill="#23252b" /><circle cx="11" cy="66" r="2.6" fill="#23252b" />
+        <path d="M-16 57Q-11 54 -6 57M6 57Q11 54 16 57" stroke="#3a2a22" stroke-width="2.4" fill="none" stroke-linecap="round"/>
+        <path d="M0 68Q4 76 -1 77" stroke="#cf9169" stroke-width="2.2" fill="none" stroke-linecap="round"/>
+        <path d="M-8 86Q0 94 8 86Z" fill="#fff" stroke="#a4483f" stroke-width="1.6" stroke-linejoin="round"/>
+        <g fill="none" stroke="#23252b" stroke-width="2"><rect x="-19" y="60" width="16" height="12" rx="5"/><rect x="3" y="60" width="16" height="12" rx="5"/><path d="M-3 65H3"/></g><path d="M-26 62C-31 32 -10 24 6 27C24 28 30 42 26 62C24 56 22 52 20 49C8 52 -10 50 -19 47C-23 52 -25 57 -26 62Z" fill="#3a2a22"/>
+        <path d="M-29 66C-32 16 32 16 29 66" stroke="#2b2d34" stroke-width="5" fill="none"/>
+        <rect x="-35" y="58" width="11" height="24" rx="5" fill="#2b2d34" /><rect x="24" y="58" width="11" height="24" rx="5" fill="#2b2d34" />
+      </g></g>
+    <g transform="translate(152 0) scale(1 1)">
+      <path d="M100 190L74 132L30 138" stroke="#1b1c20" stroke-width="5" fill="none" stroke-linejoin="round"/>
+      <g transform="rotate(-14 20 134)"><rect x="2" y="123" width="38" height="20" rx="9" fill="#2a2c32" /><rect x="2" y="123" width="15" height="20" rx="9" fill="#4a4d57" />
+      <rect x="24" y="123" width="2.5" height="20" rx="0" fill="#e5484d" /></g>
+    </g></svg></g>
+  <rect x="668" y="74" width="112" height="63" rx="8" fill="none" stroke="#5b9dff" stroke-width="2"/>
+  <text x="794" y="110.5" font-size="15" fill="#f2f2f4" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-weight="600">cam0-host.mov</text>
+<path d="M262 187.5H640" stroke="#ffb84d" stroke-width="2.5" stroke-linecap="round" opacity=".45"/><circle cx="302" cy="187.5" r="4.5" fill="#ffb84d">
+    <animate attributeName="cx" from="262" to="640" dur="3.6s" begin="-0.25s" repeatCount="indefinite"/></circle><circle cx="428" cy="187.5" r="4.5" fill="#ffb84d">
+    <animate attributeName="cx" from="262" to="640" dur="3.6s" begin="-1.45s" repeatCount="indefinite"/></circle><circle cx="554" cy="187.5" r="4.5" fill="#ffb84d">
+    <animate attributeName="cx" from="262" to="640" dur="3.6s" begin="-2.65s" repeatCount="indefinite"/></circle>
+  <path d="M641 180.5l9 7l-9 7" fill="none" stroke="#ffb84d" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <clipPath id="c1s"><rect x="32" y="156" width="112" height="63" rx="8"/></clipPath>
+  <g clip-path="url(#c1s)"><rect x="32" y="156" width="112" height="63" fill="#2a2a30"/><svg x="32" y="156" width="112" height="63" viewBox="0 0 320 180"><defs><linearGradient id="s2-a" x2="0" y2="1"><stop stop-color="#e9ddcc"/><stop offset="1" stop-color="#cdb99e"/></linearGradient>
+      <linearGradient id="s2-b" x2="0" y2="1"><stop stop-color="#a9d3ea"/><stop offset="1" stop-color="#e6f2ef"/></linearGradient></defs>
+      <rect x="0" y="0" width="320" height="180" rx="0" fill="url(#s2-a)" />
+      <rect x="18" y="14" width="84" height="92" rx="3" fill="#fbf8f2" /><rect x="23" y="19" width="74" height="82" rx="0" fill="url(#s2-b)" />
+      <path d="M23 101V84Q42 68 60 82T97 78V101Z" fill="#8fb996"/><rect x="58" y="19" width="4" height="82" rx="0" fill="#fbf8f2" />
+      <rect x="236" y="22" width="52" height="40" rx="2" fill="#fbf8f2" /><rect x="241" y="27" width="42" height="30" rx="0" fill="#dd7f5c" /><circle cx="262" cy="42" r="9" fill="#f6d59b" />
+      <g fill="#4f8a62"><path d="M276 150C250 130 246 104 252 92C268 104 278 124 278 150Z"/><path d="M278 150C276 118 288 96 304 88C308 108 298 132 282 150Z"/></g>
+      <rect x="260" y="146" width="38" height="40" rx="4" fill="#b8653f" />
+      <g transform="translate(172 0)">
+      <g transform="translate(1.8185948536513634 0)"><path d="M-31 62C-34 24 34 24 31 62C32 88 38 104 34 122H-34C-38 104 -32 88 -31 62Z" fill="#241a1a"/></g>
+      <path d="M-68 190C-68 142 -46 128 -16 121H16C46 128 68 142 68 190Z" fill="#d9a441"/>
+      <path d="M-18 120C-12 136 12 136 18 120L12 117H-12Z" fill="#b98528"/>
+      <path d="M-11 92H11V120C6 129 -6 129 -11 120Z" fill="#8a5437"/>
+      <g transform="translate(1.8185948536513634 0)">
+        <circle cx="-26" cy="70" r="5.5" fill="#8a5437" /><circle cx="26" cy="70" r="5.5" fill="#8a5437" />
+        <path d="M-26 60C-26 34 26 34 26 60C27 90 14 104 0 104C-14 104 -27 90 -26 60Z" fill="#a96d49"/>
+        
+        <circle cx="-11" cy="66" r="2.6" fill="#23252b" /><circle cx="11" cy="66" r="2.6" fill="#23252b" />
+        <path d="M-16 57Q-11 54 -6 57M6 57Q11 54 16 57" stroke="#241a1a" stroke-width="2.4" fill="none" stroke-linecap="round"/>
+        <path d="M0 68Q4 76 -1 77" stroke="#8a5437" stroke-width="2.2" fill="none" stroke-linecap="round"/>
+        <path d="M-8 86Q0 94 8 86Z" fill="#fff" stroke="#a4483f" stroke-width="1.6" stroke-linejoin="round"/>
+        <path d="M-26 66C-27 34 -8 30 4 32C22 33 28 46 26 68C20 60 12 52 6 44C-2 54 -16 58 -26 66Z" fill="#241a1a"/>
+        <path d="M-29 66C-32 16 32 16 29 66" stroke="#2b2d34" stroke-width="5" fill="none"/>
+        <rect x="-35" y="58" width="11" height="24" rx="5" fill="#2b2d34" /><rect x="24" y="58" width="11" height="24" rx="5" fill="#2b2d34" />
+      </g></g>
+    <g transform="translate(166 0) scale(-1 1)">
+      <path d="M100 190L74 132L30 138" stroke="#1b1c20" stroke-width="5" fill="none" stroke-linejoin="round"/>
+      <g transform="rotate(-14 20 134)"><rect x="2" y="123" width="38" height="20" rx="9" fill="#2a2c32" /><rect x="2" y="123" width="15" height="20" rx="9" fill="#4a4d57" />
+      <rect x="24" y="123" width="2.5" height="20" rx="0" fill="#e5484d" /></g>
+    </g></svg></g>
+  <rect x="32" y="156" width="112" height="63" rx="8" fill="none" stroke="#4a4a52" stroke-width="1"/>
+  <text x="158" y="185.5" font-size="16" fill="#f2f2f4" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-weight="600">Guest</text><text x="158" y="204.5" font-size="13" fill="#9a9aa3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" >Camera</text>
+  <clipPath id="c1f"><rect x="668" y="156" width="112" height="63" rx="8"/></clipPath>
+  <g clip-path="url(#c1f)"><rect x="668" y="156" width="112" height="63" fill="#2a2a30"/><svg x="668" y="156" width="112" height="63" viewBox="0 0 320 180"><defs><linearGradient id="s3-a" x2="0" y2="1"><stop stop-color="#e9ddcc"/><stop offset="1" stop-color="#cdb99e"/></linearGradient>
+      <linearGradient id="s3-b" x2="0" y2="1"><stop stop-color="#a9d3ea"/><stop offset="1" stop-color="#e6f2ef"/></linearGradient></defs>
+      <rect x="0" y="0" width="320" height="180" rx="0" fill="url(#s3-a)" />
+      <rect x="18" y="14" width="84" height="92" rx="3" fill="#fbf8f2" /><rect x="23" y="19" width="74" height="82" rx="0" fill="url(#s3-b)" />
+      <path d="M23 101V84Q42 68 60 82T97 78V101Z" fill="#8fb996"/><rect x="58" y="19" width="4" height="82" rx="0" fill="#fbf8f2" />
+      <rect x="236" y="22" width="52" height="40" rx="2" fill="#fbf8f2" /><rect x="241" y="27" width="42" height="30" rx="0" fill="#dd7f5c" /><circle cx="262" cy="42" r="9" fill="#f6d59b" />
+      <g fill="#4f8a62"><path d="M276 150C250 130 246 104 252 92C268 104 278 124 278 150Z"/><path d="M278 150C276 118 288 96 304 88C308 108 298 132 282 150Z"/></g>
+      <rect x="260" y="146" width="38" height="40" rx="4" fill="#b8653f" />
+      <g transform="translate(172 0)">
+      <g transform="translate(1.8185948536513634 0)"><path d="M-31 62C-34 24 34 24 31 62C32 88 38 104 34 122H-34C-38 104 -32 88 -31 62Z" fill="#241a1a"/></g>
+      <path d="M-68 190C-68 142 -46 128 -16 121H16C46 128 68 142 68 190Z" fill="#d9a441"/>
+      <path d="M-18 120C-12 136 12 136 18 120L12 117H-12Z" fill="#b98528"/>
+      <path d="M-11 92H11V120C6 129 -6 129 -11 120Z" fill="#8a5437"/>
+      <g transform="translate(1.8185948536513634 0)">
+        <circle cx="-26" cy="70" r="5.5" fill="#8a5437" /><circle cx="26" cy="70" r="5.5" fill="#8a5437" />
+        <path d="M-26 60C-26 34 26 34 26 60C27 90 14 104 0 104C-14 104 -27 90 -26 60Z" fill="#a96d49"/>
+        
+        <circle cx="-11" cy="66" r="2.6" fill="#23252b" /><circle cx="11" cy="66" r="2.6" fill="#23252b" />
+        <path d="M-16 57Q-11 54 -6 57M6 57Q11 54 16 57" stroke="#241a1a" stroke-width="2.4" fill="none" stroke-linecap="round"/>
+        <path d="M0 68Q4 76 -1 77" stroke="#8a5437" stroke-width="2.2" fill="none" stroke-linecap="round"/>
+        <path d="M-8 86Q0 94 8 86Z" fill="#fff" stroke="#a4483f" stroke-width="1.6" stroke-linejoin="round"/>
+        <path d="M-26 66C-27 34 -8 30 4 32C22 33 28 46 26 68C20 60 12 52 6 44C-2 54 -16 58 -26 66Z" fill="#241a1a"/>
+        <path d="M-29 66C-32 16 32 16 29 66" stroke="#2b2d34" stroke-width="5" fill="none"/>
+        <rect x="-35" y="58" width="11" height="24" rx="5" fill="#2b2d34" /><rect x="24" y="58" width="11" height="24" rx="5" fill="#2b2d34" />
+      </g></g>
+    <g transform="translate(166 0) scale(-1 1)">
+      <path d="M100 190L74 132L30 138" stroke="#1b1c20" stroke-width="5" fill="none" stroke-linejoin="round"/>
+      <g transform="rotate(-14 20 134)"><rect x="2" y="123" width="38" height="20" rx="9" fill="#2a2c32" /><rect x="2" y="123" width="15" height="20" rx="9" fill="#4a4d57" />
+      <rect x="24" y="123" width="2.5" height="20" rx="0" fill="#e5484d" /></g>
+    </g></svg></g>
+  <rect x="668" y="156" width="112" height="63" rx="8" fill="none" stroke="#ffb84d" stroke-width="2"/>
+  <text x="794" y="192.5" font-size="15" fill="#f2f2f4" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-weight="600">cam1-guest.mov</text>
+<path d="M262 269.5H640" stroke="#3ddc84" stroke-width="2.5" stroke-linecap="round" opacity=".45"/><circle cx="302" cy="269.5" r="4.5" fill="#3ddc84">
+    <animate attributeName="cx" from="262" to="640" dur="3.6s" begin="-0.50s" repeatCount="indefinite"/></circle><circle cx="428" cy="269.5" r="4.5" fill="#3ddc84">
+    <animate attributeName="cx" from="262" to="640" dur="3.6s" begin="-1.70s" repeatCount="indefinite"/></circle><circle cx="554" cy="269.5" r="4.5" fill="#3ddc84">
+    <animate attributeName="cx" from="262" to="640" dur="3.6s" begin="-2.90s" repeatCount="indefinite"/></circle>
+  <path d="M641 262.5l9 7l-9 7" fill="none" stroke="#3ddc84" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <clipPath id="c2s"><rect x="32" y="238" width="112" height="63" rx="8"/></clipPath>
+  <g clip-path="url(#c2s)"><rect x="32" y="238" width="112" height="63" fill="#2a2a30"/><g transform="translate(88 269.5)" fill="none" stroke="#3ddc84" stroke-width="3" stroke-linecap="round">
+  <rect x="-7" y="-22" width="14" height="26" rx="7" fill="#3ddc84"/><path d="M-14 -4a14 14 0 0 0 28 0M0 10V20M-8 20H8"/></g></g>
+  <rect x="32" y="238" width="112" height="63" rx="8" fill="none" stroke="#4a4a52" stroke-width="1"/>
+  <text x="158" y="267.5" font-size="16" fill="#f2f2f4" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-weight="600">Host</text><text x="158" y="286.5" font-size="13" fill="#9a9aa3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" >Microphone</text>
+  <clipPath id="c2f"><rect x="668" y="238" width="112" height="63" rx="8"/></clipPath>
+  <g clip-path="url(#c2f)"><rect x="668" y="238" width="112" height="63" fill="#2a2a30"/><rect x="681" y="253.0" width="3" height="32.9" rx="1.5" fill="#3ddc84"/><rect x="687" y="258.4" width="3" height="22.1" rx="1.5" fill="#3ddc84"/><rect x="693" y="249.4" width="3" height="40.2" rx="1.5" fill="#3ddc84"/><rect x="699" y="264.0" width="3" height="10.9" rx="1.5" fill="#3ddc84"/><rect x="705" y="260.1" width="3" height="18.7" rx="1.5" fill="#3ddc84"/><rect x="711" y="266.3" width="3" height="6.3" rx="1.5" fill="#3ddc84"/><rect x="717" y="256.6" width="3" height="25.7" rx="1.5" fill="#3ddc84"/><rect x="723" y="261.2" width="3" height="16.5" rx="1.5" fill="#3ddc84"/><rect x="729" y="249.6" width="3" height="39.8" rx="1.5" fill="#3ddc84"/><rect x="735" y="256.5" width="3" height="26.0" rx="1.5" fill="#3ddc84"/><rect x="741" y="256.4" width="3" height="26.1" rx="1.5" fill="#3ddc84"/><rect x="747" y="261.8" width="3" height="15.3" rx="1.5" fill="#3ddc84"/><rect x="753" y="265.3" width="3" height="8.5" rx="1.5" fill="#3ddc84"/><rect x="759" y="257.4" width="3" height="24.3" rx="1.5" fill="#3ddc84"/><rect x="765" y="261.2" width="3" height="16.6" rx="1.5" fill="#3ddc84"/></g>
+  <rect x="668" y="238" width="112" height="63" rx="8" fill="none" stroke="#3ddc84" stroke-width="2"/>
+  <text x="794" y="274.5" font-size="15" fill="#f2f2f4" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-weight="600">mic0-host.wav</text>
+<path d="M262 351.5H640" stroke="#ff7a70" stroke-width="2.5" stroke-linecap="round" opacity=".45"/><circle cx="302" cy="351.5" r="4.5" fill="#ff7a70">
+    <animate attributeName="cx" from="262" to="640" dur="3.6s" begin="-0.75s" repeatCount="indefinite"/></circle><circle cx="428" cy="351.5" r="4.5" fill="#ff7a70">
+    <animate attributeName="cx" from="262" to="640" dur="3.6s" begin="-1.95s" repeatCount="indefinite"/></circle><circle cx="554" cy="351.5" r="4.5" fill="#ff7a70">
+    <animate attributeName="cx" from="262" to="640" dur="3.6s" begin="-3.15s" repeatCount="indefinite"/></circle>
+  <path d="M641 344.5l9 7l-9 7" fill="none" stroke="#ff7a70" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <clipPath id="c3s"><rect x="32" y="320" width="112" height="63" rx="8"/></clipPath>
+  <g clip-path="url(#c3s)"><rect x="32" y="320" width="112" height="63" fill="#2a2a30"/><g transform="translate(88 351.5)" fill="none" stroke="#ff7a70" stroke-width="3" stroke-linecap="round">
+  <rect x="-7" y="-22" width="14" height="26" rx="7" fill="#ff7a70"/><path d="M-14 -4a14 14 0 0 0 28 0M0 10V20M-8 20H8"/></g></g>
+  <rect x="32" y="320" width="112" height="63" rx="8" fill="none" stroke="#4a4a52" stroke-width="1"/>
+  <text x="158" y="349.5" font-size="16" fill="#f2f2f4" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-weight="600">Guest</text><text x="158" y="368.5" font-size="13" fill="#9a9aa3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" >Microphone</text>
+  <clipPath id="c3f"><rect x="668" y="320" width="112" height="63" rx="8"/></clipPath>
+  <g clip-path="url(#c3f)"><rect x="668" y="320" width="112" height="63" fill="#2a2a30"/><rect x="681" y="339.8" width="3" height="23.3" rx="1.5" fill="#ff7a70"/><rect x="687" y="344.0" width="3" height="14.9" rx="1.5" fill="#ff7a70"/><rect x="693" y="347.1" width="3" height="8.8" rx="1.5" fill="#ff7a70"/><rect x="699" y="338.3" width="3" height="26.4" rx="1.5" fill="#ff7a70"/><rect x="705" y="344.8" width="3" height="13.4" rx="1.5" fill="#ff7a70"/><rect x="711" y="329.6" width="3" height="43.8" rx="1.5" fill="#ff7a70"/><rect x="717" y="347.9" width="3" height="7.2" rx="1.5" fill="#ff7a70"/><rect x="723" y="336.0" width="3" height="31.1" rx="1.5" fill="#ff7a70"/><rect x="729" y="347.0" width="3" height="9.1" rx="1.5" fill="#ff7a70"/><rect x="735" y="345.6" width="3" height="11.8" rx="1.5" fill="#ff7a70"/><rect x="741" y="342.8" width="3" height="17.5" rx="1.5" fill="#ff7a70"/><rect x="747" y="335.6" width="3" height="31.9" rx="1.5" fill="#ff7a70"/><rect x="753" y="334.8" width="3" height="33.5" rx="1.5" fill="#ff7a70"/><rect x="759" y="338.1" width="3" height="26.7" rx="1.5" fill="#ff7a70"/><rect x="765" y="337.5" width="3" height="28.1" rx="1.5" fill="#ff7a70"/></g>
+  <rect x="668" y="320" width="112" height="63" rx="8" fill="none" stroke="#ff7a70" stroke-width="2"/>
+  <text x="794" y="356.5" font-size="15" fill="#f2f2f4" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-weight="600">mic1-guest.wav</text>
+<path d="M262 433.5H640" stroke="#b78cff" stroke-width="2.5" stroke-linecap="round" opacity=".45"/><circle cx="302" cy="433.5" r="4.5" fill="#b78cff">
+    <animate attributeName="cx" from="262" to="640" dur="3.6s" begin="-1.00s" repeatCount="indefinite"/></circle><circle cx="428" cy="433.5" r="4.5" fill="#b78cff">
+    <animate attributeName="cx" from="262" to="640" dur="3.6s" begin="-2.20s" repeatCount="indefinite"/></circle><circle cx="554" cy="433.5" r="4.5" fill="#b78cff">
+    <animate attributeName="cx" from="262" to="640" dur="3.6s" begin="-3.40s" repeatCount="indefinite"/></circle>
+  <path d="M641 426.5l9 7l-9 7" fill="none" stroke="#b78cff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <clipPath id="c4s"><rect x="32" y="402" width="112" height="63" rx="8"/></clipPath>
+  <g clip-path="url(#c4s)"><rect x="32" y="402" width="112" height="63" fill="#2a2a30"/><svg x="32" y="402" width="112" height="63" viewBox="0 0 320 180"><defs><linearGradient id="s4-w" x2="1" y2="1"><stop stop-color="#3d5a98"/><stop offset="1" stop-color="#8d5fa8"/></linearGradient></defs>
+    <rect x="0" y="0" width="320" height="180" rx="0" fill="url(#s4-w)" /><path d="M0 130Q90 80 170 124T320 96V180H0Z" fill="#fff" opacity=".12"/>
+    <rect x="0" y="0" width="320" height="8" rx="0" fill="#fff" opacity=".35"/>
+    <rect x="43" y="21" width="236" height="138" rx="6" fill="#000" opacity=".25"/><rect x="42" y="18" width="236" height="138" rx="6" fill="#26282d" />
+    <path d="M42 32V24a6 6 0 0 1 6 -6H272a6 6 0 0 1 6 6V32Z" fill="#36393f"/>
+    <circle cx="51" cy="25" r="2.4" fill="#ff5f57" /><circle cx="59" cy="25" r="2.4" fill="#febc2e" /><circle cx="67" cy="25" r="2.4" fill="#28c840" />
+    <g transform="translate(42 32)"><rect x="8" y="8" width="36" height="20" rx="2" fill="#4aa3d1" /><rect x="8" y="35" width="36" height="20" rx="2" fill="#3f5871" /><rect x="8" y="62" width="36" height="20" rx="2" fill="#3f5871" /><rect x="8" y="89" width="36" height="20" rx="2" fill="#3f5871" /><svg x="52" y="8" width="176" height="99.00000000000001" viewBox="0 0 320 180">
+      <rect x="0" y="0" width="320" height="180" rx="0" fill="#17324d" /><circle cx="286" cy="20" r="74" fill="#1f4467" />
+      <text x="26" y="56" font-size="11" font-weight="700" fill="#7fc4e8" font-family="-apple-system, Helvetica, sans-serif">EPISODE 12</text><text x="26" y="84" font-size="23" font-weight="700" fill="#fff" font-family="-apple-system, Helvetica, sans-serif">Recording at home</text>
+      <rect x="26" y="100" width="120" height="4" rx="2" fill="#6f8ba5" /><rect x="26" y="110" width="92" height="4" rx="2" fill="#6f8ba5" />
+      <rect x="196" y="118" width="16" height="34" rx="2" fill="#4aa3d1" /><rect x="220" y="100" width="16" height="52" rx="2" fill="#4aa3d1" /><rect x="244" y="108" width="16" height="44" rx="2" fill="#4aa3d1" /><rect x="268" y="82" width="16" height="70" rx="2" fill="#ffb454" /></svg></g>
+    <rect x="100" y="163" width="120" height="14" rx="5" fill="#fff" opacity=".4"/>
+    <rect x="106" y="165" width="10" height="10" rx="3" fill="#4d82e6" /><rect x="124.5" y="165" width="10" height="10" rx="3" fill="#ffb454" /><rect x="143" y="165" width="10" height="10" rx="3" fill="#32b45a" /><rect x="161.5" y="165" width="10" height="10" rx="3" fill="#e5484d" /><rect x="180" y="165" width="10" height="10" rx="3" fill="#8e6bd8" /><rect x="198.5" y="165" width="10" height="10" rx="3" fill="#f2f2f4" /></svg></g>
+  <rect x="32" y="402" width="112" height="63" rx="8" fill="none" stroke="#4a4a52" stroke-width="1"/>
+  <text x="158" y="431.5" font-size="16" fill="#f2f2f4" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-weight="600">Slides</text><text x="158" y="450.5" font-size="13" fill="#9a9aa3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" >Screen</text>
+  <clipPath id="c4f"><rect x="668" y="402" width="112" height="63" rx="8"/></clipPath>
+  <g clip-path="url(#c4f)"><rect x="668" y="402" width="112" height="63" fill="#2a2a30"/><svg x="668" y="402" width="112" height="63" viewBox="0 0 320 180"><defs><linearGradient id="s5-w" x2="1" y2="1"><stop stop-color="#3d5a98"/><stop offset="1" stop-color="#8d5fa8"/></linearGradient></defs>
+    <rect x="0" y="0" width="320" height="180" rx="0" fill="url(#s5-w)" /><path d="M0 130Q90 80 170 124T320 96V180H0Z" fill="#fff" opacity=".12"/>
+    <rect x="0" y="0" width="320" height="8" rx="0" fill="#fff" opacity=".35"/>
+    <rect x="43" y="21" width="236" height="138" rx="6" fill="#000" opacity=".25"/><rect x="42" y="18" width="236" height="138" rx="6" fill="#26282d" />
+    <path d="M42 32V24a6 6 0 0 1 6 -6H272a6 6 0 0 1 6 6V32Z" fill="#36393f"/>
+    <circle cx="51" cy="25" r="2.4" fill="#ff5f57" /><circle cx="59" cy="25" r="2.4" fill="#febc2e" /><circle cx="67" cy="25" r="2.4" fill="#28c840" />
+    <g transform="translate(42 32)"><rect x="8" y="8" width="36" height="20" rx="2" fill="#4aa3d1" /><rect x="8" y="35" width="36" height="20" rx="2" fill="#3f5871" /><rect x="8" y="62" width="36" height="20" rx="2" fill="#3f5871" /><rect x="8" y="89" width="36" height="20" rx="2" fill="#3f5871" /><svg x="52" y="8" width="176" height="99.00000000000001" viewBox="0 0 320 180">
+      <rect x="0" y="0" width="320" height="180" rx="0" fill="#17324d" /><circle cx="286" cy="20" r="74" fill="#1f4467" />
+      <text x="26" y="56" font-size="11" font-weight="700" fill="#7fc4e8" font-family="-apple-system, Helvetica, sans-serif">EPISODE 12</text><text x="26" y="84" font-size="23" font-weight="700" fill="#fff" font-family="-apple-system, Helvetica, sans-serif">Recording at home</text>
+      <rect x="26" y="100" width="120" height="4" rx="2" fill="#6f8ba5" /><rect x="26" y="110" width="92" height="4" rx="2" fill="#6f8ba5" />
+      <rect x="196" y="118" width="16" height="34" rx="2" fill="#4aa3d1" /><rect x="220" y="100" width="16" height="52" rx="2" fill="#4aa3d1" /><rect x="244" y="108" width="16" height="44" rx="2" fill="#4aa3d1" /><rect x="268" y="82" width="16" height="70" rx="2" fill="#ffb454" /></svg></g>
+    <rect x="100" y="163" width="120" height="14" rx="5" fill="#fff" opacity=".4"/>
+    <rect x="106" y="165" width="10" height="10" rx="3" fill="#4d82e6" /><rect x="124.5" y="165" width="10" height="10" rx="3" fill="#ffb454" /><rect x="143" y="165" width="10" height="10" rx="3" fill="#32b45a" /><rect x="161.5" y="165" width="10" height="10" rx="3" fill="#e5484d" /><rect x="180" y="165" width="10" height="10" rx="3" fill="#8e6bd8" /><rect x="198.5" y="165" width="10" height="10" rx="3" fill="#f2f2f4" /></svg></g>
+  <rect x="668" y="402" width="112" height="63" rx="8" fill="none" stroke="#b78cff" stroke-width="2"/>
+  <text x="794" y="438.5" font-size="15" fill="#f2f2f4" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-weight="600">screen0-slides.mov</text>
+<svg x="388" y="26" width="28" height="28" viewBox="0 0 64 64">
+  <rect width="64" height="64" rx="15" fill="#2b5cb8"/>
+  <rect x="12" y="17" width="30" height="6" rx="3" fill="#ffffff"/>
+  <rect x="12" y="29" width="40" height="6" rx="3" fill="#ffffff"/>
+  <rect x="12" y="41" width="22" height="6" rx="3" fill="#ffffff"/>
+  <circle cx="44" cy="44" r="6" fill="#d42c20" stroke="#ffffff" stroke-width="2"/>
+</svg>
+<text x="425" y="46" font-size="17" fill="#f2f2f4" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-weight="600">Tinybooth</text>
+</svg>

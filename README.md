@@ -17,6 +17,10 @@ A free, open-source recorder for podcasts, interviews and screen tutorials.
 No scenes or layouts to set up: pick your sources, press record, and get
 clean separate files.
 
+<p align="center">
+  <img src="docs/images/tracks.svg" alt="Two cameras, two microphones and a screen each go through Tinybooth into their own file: cam0-host.mov, cam1-guest.mov, mic0-host.wav, mic1-guest.wav and screen0-slides.mov">
+</p>
+
 ## Install
 
 You need a Mac with Apple Silicon (M1 or later) and macOS 14 or later (15 to
