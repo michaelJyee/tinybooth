@@ -15,7 +15,12 @@
 
   <header class="top" data-tauri-drag-region>
     <div class="top-text" data-tauri-drag-region>
-      <h1 data-tauri-drag-region>Tinybooth</h1>
+      <h1 data-tauri-drag-region>
+        <!-- The icon; its animated version plays while recording. -->
+        <img class="logo logo-still" src="icon.svg" alt="" draggable="false">
+        <img class="logo logo-live" src="icon-animated.svg" alt="" draggable="false">
+        Tinybooth
+      </h1>
       <div class="profile-line" data-tauri-drag-region>
         <button class="profile-button" id="profile-button" aria-haspopup="menu" aria-expanded="false"
                 title="Switch, create or rename profiles">
@@ -48,7 +53,8 @@
     <button role="menuitem" data-menu="delete" class="danger">Delete…</button>
   </div>
 
-  <!-- "Add input" menu: connected devices not in this profile yet. -->
+  <!-- "Add Camera" / "Add Microphone" / "Add Screen" menu: connected
+       devices of that kind not in this profile yet. -->
   <div class="menu add-menu" id="add-menu" role="menu" hidden></div>
 
   <!-- A small dialog for typing a name or confirming (the web view has no prompt()). -->

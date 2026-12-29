@@ -36,6 +36,10 @@ record: ## Record from the CLI, e.g. `make record ARGS="cam:0 mic:0 -d 10s"`
 	@test -n "$(ARGS)" || { echo 'usage: make record ARGS="cam:0 mic:0 [-d 10s] [-o DIR]"'; exit 2; }
 	$(CARGO) run -q -p tinybooth-cli -- record $(ARGS)
 
+.PHONY: icons
+icons: ## Remake the app icon files from app/icons/icon.svg (needs Google Chrome)
+	tools/make-icons.sh
+
 .PHONY: preview-ui
 preview-ui: ## Open the app's UI in a browser with fake devices (no Rust build)
 	@open "$$(tools/preview-ui.sh)" 2>/dev/null || tools/preview-ui.sh

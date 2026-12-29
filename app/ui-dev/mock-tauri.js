@@ -6,7 +6,7 @@
 //   #podcast                        start in a "Podcast" profile with named inputs
 //                                   and one unplugged camera
 //   #delete                         record, stop, then press "Delete take"
-//   #add                            open the "Add input" menu
+//   #add                            open the "Add Camera" menu
 //   #noperm                         macOS hasn't allowed screen recording
 //   #menu                           open the profile menu after loading
 //   #record                         start recording right after loading
@@ -285,7 +285,7 @@
       setTimeout(() => document.querySelector('[data-rename="fake-mic-2"]').click(), 300);
     }, 500));
   }
-  // #add: open the "Add input" menu.
+  // #add: open the "Add Camera" menu.
   if (opts.has("add")) {
     window.addEventListener("load", () => setTimeout(() => {
       document.querySelector("[data-action=add]").click();

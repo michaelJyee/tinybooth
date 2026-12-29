@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="app/icons/128x128@2x.png" width="96" alt="">
+  <img src="app/icons/icon-animated.svg" width="96" alt="">
 </p>
 
 <h1 align="center">Tinybooth</h1>
@@ -107,8 +107,9 @@ Run `make install-app` to also copy it into `/Applications`.
 
 ## Using the app
 
-1. Click **Add input** and pick the cameras, microphones and screens you
-   want. Only the inputs you add are listed. Each one opens right away:
+1. Click **Add Camera**, **Add Microphone** or **Add Screen** (on
+   the right of each section) and pick the inputs you want. Only the inputs
+   you add are listed. Each one opens right away:
    cameras show a small preview, microphones a level meter, and everything
    gets a health light (see below).
 2. Press the red button (or the space bar).

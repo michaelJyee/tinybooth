@@ -20,9 +20,9 @@ const tauri = window.__TAURI__;
 const invoke = tauri.core.invoke;
 
 const KINDS = [
-  { kind: "camera", title: "Cameras" },
-  { kind: "microphone", title: "Microphones" },
-  { kind: "screen", title: "Screens" },
+  { kind: "camera", title: "Cameras", add: "Add Camera", none: "No cameras added" },
+  { kind: "microphone", title: "Microphones", add: "Add Microphone", none: "No microphones added" },
+  { kind: "screen", title: "Screens", add: "Add Screen", none: "No screens added" },
 ];
 
 const POLL_MS = 125;
@@ -66,7 +66,7 @@ const state = {
 
 const $ = (id) => document.getElementById(id);
 
-// Small line icons for the "Add input" menu's sections.
+// Small line icons for the section headings.
 const KIND_ICONS = {
   camera: `<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="4" width="9" height="8" rx="1.5"/><path d="M10.5 7l4-2v6l-4-2"/></svg>`,
   microphone: `<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="1.5" width="5" height="8.5" rx="2.5"/><path d="M3 8a5 5 0 0 0 10 0M8 13v1.5"/></svg>`,
@@ -499,8 +499,8 @@ function deviceRow(d) {
         ${permissionLine(d)}
         ${on ? modePicker(d) : ""}
         ${on ? audioCheck(d) : ""}
-        ${preview}
       </span>
+      ${preview}
       ${meter}
       <button class="remove" data-remove="${escapeHtml(d.id)}" data-kind="${d.kind}"
               title="Remove from this profile" aria-label="Remove ${escapeHtml(nameOf(d) || d.name)}">
@@ -655,32 +655,27 @@ function render() {
   // Keep what's being typed into a name field across a redraw.
   const typing = main.querySelector(".name-edit");
   const typed = typing ? { id: typing.dataset.nameFor, value: typing.value } : null;
-  // Only the inputs added to this profile are listed; "Add input" adds more.
+  // Only the inputs added to this profile are listed; each section's "Add …"
+  // button adds more. Every section shows (empty ones say so) except while
+  // recording, when only the ones recording do.
   const added = state.devices.filter((d) => inputFor(d));
-  if (added.length === 0 && missingInputs().length === 0) {
-    main.innerHTML = `
-      <div class="empty">
-        <p>Add a camera, microphone or screen to get started.</p>
-        ${addButton()}
-      </div>`;
-    updateDock();
-    return;
-  }
-  main.innerHTML = KINDS.map(({ kind, title }) => {
+  main.innerHTML = KINDS.map(({ kind, title, add, none }) => {
     const devices = added.filter((d) => d.kind === kind);
     const missing = missingInputs(kind);
-    if (devices.length === 0 && missing.length === 0) return "";
     const anyOn = devices.some(isOn);
     const rows = devices.map(deviceRow).join("") + missing.map(missingRow).join("");
-    const extra = kind === "camera" && anyOn
+    const previews = kind === "camera" && anyOn
       ? `<button class="link small" data-action="previews">${state.previews ? "Hide previews" : "Show previews"}</button>`
       : "";
     return `
       <section class="group ${anyOn ? "" : "idle-only"}">
-        <h2><span>${title}</span>${extra}</h2>
-        <div class="card">${rows}</div>
+        <h2>
+          <span class="group-title">${KIND_ICONS[kind]}<span>${title}</span></span>
+          <span class="group-actions">${previews}${addButton(kind, add)}</span>
+        </h2>
+        ${rows ? `<div class="card">${rows}</div>` : `<div class="group-empty">${none}</div>`}
       </section>`;
-  }).join("") + `<div class="add-row">${addButton()}</div>`;
+  }).join("");
   const editor = main.querySelector(".name-edit");
   if (editor) {
     if (typed && typed.id === editor.dataset.nameFor) {
@@ -695,9 +690,9 @@ function render() {
   for (const id of Object.keys(state.history)) drawSpark(id);
 }
 
-function addButton() {
-  return `<button class="add-input" data-action="add" aria-haspopup="menu">
-      <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 2v8M2 6h8" /></svg>Add input</button>`;
+function addButton(kind, label) {
+  return `<button class="add-input" data-action="add" data-kind="${kind}" aria-haspopup="menu">
+      <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 2v8M2 6h8" /></svg>${label}</button>`;
 }
 
 /** Connected devices that aren't in this profile yet. */
@@ -708,21 +703,15 @@ function addableDevices() {
 function openAddMenu(anchorButton) {
   if (state.recording || state.busy) return;
   const menu = $("add-menu");
-  const groups = KINDS.map(({ kind, title }) => {
-    const devices = addableDevices().filter((d) => d.kind === kind);
-    if (devices.length === 0) return "";
-    const items = devices.map((d) => `
+  // Only the devices of the button's kind.
+  const kind = anchorButton.dataset.kind;
+  const items = addableDevices().filter((d) => d.kind === kind).map((d) => `
       <button role="menuitem" data-add="${escapeHtml(d.id)}">
         <span class="menu-main">${escapeHtml(d.name)}</span>
         <span class="menu-detail">${escapeHtml(d.detail || "")}</span>
       </button>`).join("");
-    return `
-      <div class="menu-group" role="group" aria-label="${title}">
-        <div class="menu-heading">${KIND_ICONS[kind]}<span>${title}</span></div>
-        ${items}
-      </div>`;
-  }).join("");
-  menu.innerHTML = groups || `<div class="menu-note">Every connected device is already added.</div>`;
+  const title = KINDS.find((k) => k.kind === kind).title.toLowerCase();
+  menu.innerHTML = items || `<div class="menu-note">Every connected ${title.replace(/s$/, "")} is already added.</div>`;
   anchorButton.scrollIntoView({ block: "nearest" });
   menu.style.maxHeight = "";
   menu.hidden = false;
