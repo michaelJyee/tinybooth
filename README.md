@@ -73,10 +73,28 @@ for how to add one.
 
 ## Getting started
 
+### Install with one line
+
+You need a Mac with Apple Silicon (M1 or later) and macOS 14 or later. Paste
+this into **Terminal**:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/michaelJyee/tinybooth/master/install.sh | bash
+```
+
+It downloads the latest release, checks it and puts **Tinybooth** in your
+Applications folder ([read the script](install.sh)). Run it again to update.
+To uninstall, move Tinybooth to the Trash.
+
 ### Install with Homebrew
 
-The easiest way to get the app. You need a Mac with Apple Silicon (M1 or
-later) and macOS 14 or later.
+Prefer Homebrew? In one line:
+
+```sh
+brew tap michaeljyee/tinybooth https://github.com/michaelJyee/tinybooth && brew install --cask michaeljyee/tinybooth/tinybooth
+```
+
+Or step by step:
 
 1. **Get Homebrew**, if you don't have it: follow the one-line install on
    [brew.sh](https://brew.sh). To check, open **Terminal** and run
