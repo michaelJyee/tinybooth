@@ -90,6 +90,31 @@
     </div>
   </div>
 
+  <!-- After recording: every file of the take, how it went, and what to do with it. -->
+  <div class="sheet-backdrop" id="result" hidden>
+    <div class="sheet result" role="dialog" aria-modal="true" aria-labelledby="result-title">
+      <div class="sheet-head">
+        <div class="sheet-title-row">
+          <span class="result-badge" id="result-badge" aria-hidden="true"></span>
+          <div class="result-heading">
+            <h2 id="result-title"></h2>
+            <p id="result-summary"></p>
+          </div>
+          <button class="sheet-close" id="result-close" aria-label="Close">
+            <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7" /></svg>
+          </button>
+        </div>
+      </div>
+      <ul class="result-files" id="result-files"></ul>
+      <div class="result-folder">Saved in <span id="result-folder"></span></div>
+      <div class="sheet-foot">
+        <button class="result-delete" id="delete-take" title="Move this take to the Trash">Delete take</button>
+        <button class="sheet-cancel" id="reveal">Show in Finder</button>
+        <button class="sheet-add" id="result-done">Done</button>
+      </div>
+    </div>
+  </div>
+
   <!-- A small dialog for typing a name or confirming (the web view has no prompt()). -->
   <div class="backdrop" id="dialog" hidden>
     <form class="dialog" id="dialog-form" method="dialog">
@@ -111,18 +136,6 @@
   <main id="sources" aria-live="polite">
     <p class="empty">Looking for devices…</p>
   </main>
-
-  <section class="saved" id="saved" hidden>
-    <div class="saved-head">
-      <strong id="saved-title">Saved</strong>
-      <button class="link" id="saved-close" aria-label="Dismiss">Done</button>
-    </div>
-    <ul id="saved-files"></ul>
-    <div class="saved-actions">
-      <button class="secondary" id="reveal">Show in Finder</button>
-      <button class="secondary destructive" id="delete-take" title="Move this take to the Trash">Delete take</button>
-    </div>
-  </section>
 
   <footer class="dock" data-tauri-drag-region>
     <button class="record" id="record" disabled>

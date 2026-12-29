@@ -61,8 +61,10 @@ Quit Tinybooth before updating. None of these touch your recordings.
    windows, or just one of them (if that window is resized while recording,
    the video scales it to fit).
 2. Press the red button (or the space bar).
-3. Press it again to stop. Tinybooth finishes the files and shows you where
-   they are.
+3. Press it again to stop. Tinybooth finishes the files and shows the result:
+   every file with a picture or its sound, its size, and whether any data was
+   lost. Click a file to play it, open the folder, or delete the take (it goes
+   to the Trash).
 
 Only one Tinybooth runs at a time, since two would fight over the same
 cameras and microphones. Opening it again just brings the open window to the
@@ -126,7 +128,7 @@ The text next to the light shows what's being captured, for example
 microphone. A screen shows `up to 30 fps`: macOS only sends a new frame when
 something on the screen changes, so a still slide records far fewer, and
 nothing is lost. Every dropout during a recording is also counted in the result
-card and in `session.json` (`dropouts`, `lost_ms`).
+window and in `session.json` (`dropouts`, `lost_ms`).
 
 ### The track sheet
 

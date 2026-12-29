@@ -438,7 +438,8 @@ Following one click through the code:
    Then it builds and writes `session.json`, including any dropouts. A
    track that failed is marked with an `error`; the other tracks are kept.
    The devices stay open (`into_sources`), ready for the next take.
-7. **UI** shows the list of saved files and a **Show in Finder** button.
+7. **UI** shows the result (`showResult`): every file with its size and any
+   dropouts, to play, show in Finder, or move to the Trash.
 
 The CLI follows the same path from step 3, starting in `cli/src/lib.rs` →
 `record`.

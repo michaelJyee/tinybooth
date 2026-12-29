@@ -386,7 +386,9 @@ function ask({ title, text = "", value = "", placeholder = "", ok = "OK", danger
     };
     const onCancel = () => finish(null);
     const onKey = (e) => {
-      if (e.key === "Escape") finish(null);
+      if (e.key !== "Escape") return;
+      e.stopPropagation(); // only this dialog, not a window under it
+      finish(null);
     };
     $("dialog-form").addEventListener("submit", onSubmit);
     $("dialog-cancel").addEventListener("click", onCancel);
@@ -429,7 +431,7 @@ function checkDevicesNow() {
   const inTheWay = document.hidden
     || document.querySelector(".name-edit")
     || !$("add-menu").hidden || !$("profile-menu").hidden
-    || !$("dialog").hidden || !$("screen-sheet").hidden;
+    || !$("dialog").hidden || !$("screen-sheet").hidden || !$("result").hidden;
   if (!inTheWay) refreshDevices();
 }
 
@@ -1386,7 +1388,6 @@ async function toggleRecording() {
 async function start() {
   if (selectedDevices().length === 0) return;
   state.busy = true;
-  $("saved").hidden = true;
   updateDock();
   try {
     await state.chain; // let earlier profile changes land first
@@ -1412,7 +1413,7 @@ async function stop() {
     state.recording = false;
     state.recordingDir = null;
     stopTimer();
-    showSaved(report);
+    showResult(report);
   } catch (e) {
     state.recording = false;
     state.recordingDir = null;
@@ -1509,20 +1510,131 @@ function resetMeters() {
   });
 }
 
-function showSaved(report) {
+// ---------------------------------------------------------------- result --
+// The window shown when a recording stops: every file with a picture of what
+// it holds (from the track sheet), its size, and whether anything was lost.
+
+const RESULT_PIC = { width: 96, height: 54 };
+
+function formatBytes(bytes) {
+  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`;
+  if (bytes >= 1e6) return `${(bytes / 1e6).toFixed(bytes < 1e7 ? 1 : 0)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1e3))} KB`;
+}
+
+/// How a track went: its light, and a few words.
+function trackOutcome(t) {
+  if (t.error) return { level: "dropping", text: capitalize(t.error) };
+  if (t.dropouts) return { level: "struggling", text: `${plural(t.dropouts, "dropout")}, ${formatLost(t.lost_ms)} lost` };
+  return { level: "good", text: "Nothing lost" };
+}
+
+function formatLost(ms) {
+  return ms < 1000 ? `${Math.max(1, Math.round(ms))} ms` : `${(ms / 1000).toFixed(1)} s`;
+}
+
+function resultRow(t, i) {
+  const { level, text } = trackOutcome(t);
+  const name = t.name || t.device_name;
+  const size = t.size_bytes && !t.error ? ` · ${formatBytes(t.size_bytes)}` : "";
+  const inside = `
+      <span class="result-pic">${KIND_ICONS[t.kind]}<canvas data-result-pic="${i}" aria-hidden="true"></canvas></span>
+      <span class="result-text">
+        <span class="row-name"><span class="input-name">${escapeHtml(name)}</span>${
+          t.name ? `<span class="device-name">${escapeHtml(t.device_name)}</span>` : ""}</span>
+        <span class="result-file">${escapeHtml(t.file)}${size}</span>
+        <span class="result-outcome"><span class="dot ${level}"></span>${escapeHtml(text)}</span>
+      </span>`;
+  // A failed track has no file worth opening.
+  return t.error
+    ? `<li><div class="result-row">${inside}</div></li>`
+    : `<li><button class="result-row" data-play="${i}" title="Open ${escapeHtml(t.file)}">${inside}
+        <span class="result-play"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3.5 2.2v7.6L9.8 6z"/></svg>Play</span></button></li>`;
+}
+
+/// The last picture of a camera or screen, or the sound of the whole take.
+function drawResultPic(canvas, track) {
+  const take = state.takes[track.device_id];
+  const mic = track.kind === "microphone";
+  if (track.error || !take || !(mic ? take.levels.length : take.live)) return; // the icon shows
+  const { width, height } = RESULT_PIC;
+  const ratio = window.devicePixelRatio || 1;
+  canvas.width = width * ratio;
+  canvas.height = height * ratio;
+  const ctx = canvas.getContext("2d");
+  ctx.scale(ratio, ratio);
+  const color = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  if (!mic) {
+    // Fill the box, cropping what sticks out.
+    const { width: w, height: h } = take.live;
+    const scale = Math.max(width / w, height / h);
+    ctx.drawImage(take.live, (width - w * scale) / 2, (height - h * scale) / 2, w * scale, h * scale);
+    return;
+  }
+  ctx.fillStyle = color("--audio");
+  ctx.fillRect(0, 0, width, height);
+  ctx.fillStyle = color("--bar");
+  const bars = 17;
+  for (let i = 0; i < bars; i++) {
+    const from = Math.floor((i / bars) * take.levels.length);
+    const to = Math.max(from + 1, Math.floor(((i + 1) / bars) * take.levels.length));
+    const level = Math.max(...Array.from(take.levels.slice(from, to), (l) => l || 0), 0);
+    const h = 4 + 36 * Math.min(1, level);
+    ctx.beginPath();
+    ctx.roundRect(6.5 + i * 5, (height - h) / 2, 3, h, 1.5);
+    ctx.fill();
+  }
+}
+
+/// Call before `state.takes` is cleared: the pictures come from it.
+function showResult(report) {
   state.lastReport = report;
-  const ok = report.tracks.filter((t) => !t.error).length;
-  $("saved-title").textContent =
-    `Saved ${plural(ok, "file")} · ${clock(report.duration_ms)}`;
-  $("saved-files").innerHTML = report.tracks.map((t) => t.error
-    ? `<li><span class="bad">✗</span>${escapeHtml(t.file)} <span class="why">${escapeHtml(t.error)}</span></li>`
-    : t.dropouts
-      ? `<li><span class="warn">⚠</span>${escapeHtml(t.file)} <span class="why">${plural(t.dropouts, "dropout")}, ${Math.round(t.lost_ms)} ms lost</span></li>`
-      : `<li><span class="ok">✓</span>${escapeHtml(t.file)}</li>`
-  ).join("");
-  $("saved").hidden = false;
-  if (report.problems.length) {
-    showError(`Some tracks had problems: ${report.problems.join("; ")}`);
+  const { tracks } = report;
+  const files = tracks.filter((t) => !t.error).length;
+  const failed = tracks.length - files;
+  const lossy = tracks.some((t) => !t.error && t.dropouts);
+  const level = failed ? "dropping" : lossy ? "struggling" : "good";
+  $("result-badge").className = `result-badge ${level}`;
+  $("result-badge").innerHTML = level === "good"
+    ? `<svg viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7"/></svg>`
+    : `<svg viewBox="0 0 16 16"><path d="M8 3.5v5.5M8 12.3v.2"/></svg>`;
+  $("result-title").textContent = !files ? "Nothing was recorded"
+    : failed ? `${plural(failed, "track")} failed`
+      : lossy ? "Saved, with some data lost" : "Recording saved";
+  const bytes = tracks.reduce((sum, t) => sum + (t.error ? 0 : t.size_bytes || 0), 0);
+  $("result-summary").textContent = [clock(report.duration_ms), plural(files, "file"), bytes && formatBytes(bytes)]
+    .filter(Boolean).join(" · ");
+  $("result-files").innerHTML = tracks.map(resultRow).join("");
+  $("result-folder").textContent = tildePath(report.dir);
+  $("result").hidden = false;
+  $("result-files").scrollTop = 0;
+  for (const canvas of document.querySelectorAll("[data-result-pic]")) {
+    drawResultPic(canvas, tracks[canvas.dataset.resultPic]);
+  }
+  $("result-done").focus();
+}
+
+function closeResult() {
+  if ($("result").hidden) return;
+  $("result").hidden = true;
+  $("record").focus();
+}
+
+/// The error banner is behind the result window, so close that first.
+function resultError(e) {
+  closeResult();
+  showError(e);
+}
+
+/// Open one of the take's files in its usual app (QuickTime Player on a Mac).
+async function playResult(event) {
+  const row = event.target.closest("[data-play]");
+  if (!row || !state.lastReport) return;
+  const { dir, tracks } = state.lastReport;
+  try {
+    await invoke("reveal", { path: `${dir}/${tracks[row.dataset.play].file}` });
+  } catch (e) {
+    resultError(e);
   }
 }
 
@@ -1543,10 +1655,10 @@ async function deleteLast() {
   try {
     await invoke("delete_take", { path: report.dir });
     state.lastReport = null;
-    $("saved").hidden = true;
+    closeResult();
     $("dock-sub").textContent = "Take moved to the Trash";
   } catch (e) {
-    showError(e);
+    resultError(e);
   }
 }
 
@@ -1555,7 +1667,7 @@ async function revealLast() {
   try {
     await invoke("reveal", { path: state.lastReport.dir });
   } catch (e) {
-    showError(e);
+    resultError(e);
   }
 }
 
@@ -1599,7 +1711,9 @@ async function init() {
     if (!$("add-menu").hidden && !e.target.closest("#add-menu")) closeAddMenu();
   });
   $("banner-close").addEventListener("click", hideError);
-  $("saved-close").addEventListener("click", () => { $("saved").hidden = true; });
+  $("result-close").addEventListener("click", closeResult);
+  $("result-done").addEventListener("click", closeResult);
+  $("result-files").addEventListener("click", playResult);
   $("dock-sub").addEventListener("click", (e) => {
     if (e.target.closest("[data-open-take]") && state.recordingDir) {
       invoke("reveal", { path: state.recordingDir }).catch(showError);
@@ -1615,10 +1729,12 @@ async function init() {
       closeMenu();
       closeAddMenu();
       closeScreenSheet();
+      closeResult();
     }
     const typing = e.target instanceof HTMLButtonElement || e.target instanceof HTMLInputElement
       || e.target instanceof HTMLSelectElement;
-    if (e.code === "Space" && !typing && $("dialog").hidden && $("screen-sheet").hidden) {
+    if (e.code === "Space" && !typing && $("dialog").hidden && $("screen-sheet").hidden
+      && $("result").hidden) {
       e.preventDefault();
       toggleRecording();
     }

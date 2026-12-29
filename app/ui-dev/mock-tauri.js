@@ -13,8 +13,9 @@
 //   #menu                           open the profile menu after loading
 //   #record                         start recording right after loading
 //   #fast=20                        recordings run 20 times as fast (to fill the tracks)
-//   #saved                          record ~1.5 s, then stop (shows the result card)
+//   #saved                          record ~4 s, then stop (shows the result)
 //   #dark                           switch to dark mode
+//   #failed                         with #saved: one track failed
 //   #error                          make start fail with a permission error
 //
 // Like TINYBOOTH_FAKE=1, cam2 shows "struggling" (yellow) and mic2 "dropping" (red).
@@ -273,11 +274,17 @@
     stop_recording: () => {
       const chosen = devices.filter((d) => session.ids.includes(d.id));
       const report = {
-        dir: "/Users/you/Movies/Tinybooth/2026-12-28_14-30-05",
+        dir: `${profiles[active].folder}/2026-12-28_14-30-05`,
         duration_ms: elapsed(),
         problems: [],
         tracks: chosen.map((d) => ({
           label: d.label,
+          kind: d.kind,
+          device_id: d.id,
+          device_name: d.name,
+          // #failed: the first camera's track couldn't be saved.
+          error: opts.has("failed") && d.id === "fake-cam-0" ? "the camera was unplugged" : undefined,
+          size_bytes: Math.round((elapsed() / 1000) * (d.kind === "microphone" ? 192000 : d.kind === "camera" ? 1e6 : 1.4e6)),
           name: profiles[active].inputs.find((i) => i.device_id === d.id)?.name || null,
           dropouts: d.id === "fake-mic-2" ? 3 : 0,
           lost_ms: d.id === "fake-mic-2" ? 99 : 0,
@@ -364,9 +371,9 @@
   if (opts.has("record") || opts.has("saved") || opts.has("error") || opts.has("delete")) {
     window.addEventListener("load", () => setTimeout(() => {
       document.getElementById("record").click();
-      if (opts.has("saved") || opts.has("delete")) setTimeout(() => document.getElementById("record").click(), 1500);
+      if (opts.has("saved") || opts.has("delete")) setTimeout(() => document.getElementById("record").click(), 4000);
       // #delete: after saving, press "Delete take" to show the confirmation.
-      if (opts.has("delete")) setTimeout(() => document.getElementById("delete-take").click(), 2000);
+      if (opts.has("delete")) setTimeout(() => document.getElementById("delete-take").click(), 4500);
     }, 400));
   }
 })();

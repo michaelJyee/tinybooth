@@ -79,8 +79,17 @@ pub struct ProfilesView {
 pub struct ReportView {
     pub dir: String,
     pub duration_ms: f64,
-    pub tracks: Vec<TrackEntry>,
+    pub tracks: Vec<TrackView>,
     pub problems: Vec<String>,
+}
+
+/// One recorded file: its `session.json` entry plus its size.
+#[derive(Clone, Debug, Serialize)]
+pub struct TrackView {
+    #[serde(flatten)]
+    pub entry: TrackEntry,
+    /// `None` if the file isn't there (the track failed).
+    pub size_bytes: Option<u64>,
 }
 
 /// Errors cross into JavaScript as plain strings.
@@ -343,7 +352,17 @@ pub fn stop_recording(studio: &Studio) -> CmdResult<ReportView> {
         dir: report.dir.display().to_string(),
         duration_ms: report.manifest.duration_ms,
         problems: report.problems(),
-        tracks: report.manifest.tracks,
+        tracks: report
+            .manifest
+            .tracks
+            .into_iter()
+            .map(|entry| TrackView {
+                size_bytes: std::fs::metadata(report.dir.join(&entry.file))
+                    .ok()
+                    .map(|m| m.len()),
+                entry,
+            })
+            .collect(),
     })
 }
 
@@ -496,9 +515,17 @@ mod tests {
         let dir = start_recording(&studio, &store).unwrap();
         assert!(Path::new(&dir).starts_with(out.path()));
         let report = stop_recording(&studio).unwrap();
-        let files: Vec<_> = report.tracks.iter().map(|t| t.file.as_str()).collect();
+        let files: Vec<_> = report.tracks.iter().map(|t| t.entry.file.as_str()).collect();
         assert_eq!(files, ["cam1-guest.mov", "mic0-built-in-microphone.wav"]);
-        assert_eq!(report.tracks[0].name.as_deref(), Some("Guest"));
+        assert_eq!(report.tracks[0].entry.name.as_deref(), Some("Guest"));
+
+        // The UI gets each file's size next to its `session.json` fields.
+        let size = std::fs::metadata(Path::new(&dir).join("cam1-guest.mov"))
+            .unwrap()
+            .len();
+        let json = serde_json::to_value(&report).unwrap();
+        assert_eq!(json["tracks"][0]["size_bytes"], size);
+        assert_eq!(json["tracks"][0]["file"], "cam1-guest.mov");
     }
 
     #[test]
