@@ -100,28 +100,8 @@
   let previews = true;
   const seq = {};
 
-  // A moving test card per camera, standing in for a live picture.
-  const COLORS = [[70, 110, 220], [60, 170, 110], [200, 120, 60]];
-  function testCard(device) {
-    const canvas = document.createElement("canvas");
-    canvas.width = 320;
-    canvas.height = 180;
-    const g = canvas.getContext("2d");
-    const [r, gr, b] = COLORS[(Number(device.label.replace(/\D/g, "")) + (device.kind === "screen" ? 2 : 0)) % COLORS.length];
-    const t = Date.now() / 1000;
-    const grad = g.createLinearGradient(0, 0, 320, 180);
-    grad.addColorStop(0, `rgb(${r},${gr},${b})`);
-    grad.addColorStop(1, `rgb(${r / 2},${gr / 2},${b / 2})`);
-    g.fillStyle = grad;
-    g.fillRect(0, 0, 320, 180);
-    g.fillStyle = "rgba(255,255,255,0.85)";
-    g.beginPath();
-    g.arc(160 + Math.sin(t) * 90, 90 + Math.cos(t * 1.3) * 40, 22, 0, Math.PI * 2);
-    g.fill();
-    g.font = "600 18px -apple-system, sans-serif";
-    g.fillText(device.name, 14, 166);
-    return canvas.toDataURL("image/jpeg", 0.7);
-  }
+  // Drawn scenes standing in for live pictures: see scenes.js.
+  const picture = window.previewScene;
 
   function health(d) {
     const recording = session && session.ids.includes(d.id);
@@ -155,7 +135,7 @@
     set_previews: ({ on }) => { previews = on; return null; },
     screen_thumbnail: ({ id }) => {
       const d = devices.find((x) => x.id === id);
-      return d && d.kind === "screen" ? testCard(d) : null;
+      return d && d.kind === "screen" ? picture(d) : null;
     },
     // Pretend icons for some apps; the others show their letter.
     app_icon: ({ id }) => {
@@ -167,7 +147,7 @@
     },
     preview: ({ id }) => {
       const d = devices.find((x) => x.id === id);
-      return previews && d && d.kind !== "microphone" && armed.includes(id) ? testCard(d) : null;
+      return previews && d && d.kind !== "microphone" && armed.includes(id) ? picture(d) : null;
     },
     profiles_state: () => view(),
     switch_profile: ({ name }) => { active = name; return view(); },
