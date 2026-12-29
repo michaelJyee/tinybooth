@@ -9,7 +9,7 @@ use base64::Engine;
 use serde::Serialize;
 use tinybooth_core::manifest::TrackEntry;
 use tinybooth_core::studio::default_output_root;
-use tinybooth_core::{DeviceInfo, DeviceKind, Permission, ProfileStore, Studio};
+use tinybooth_core::{DeviceInfo, DeviceKind, Permission, ProfileStore, Studio, VideoMode};
 
 /// A device as the UI sees it.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -21,6 +21,8 @@ pub struct DeviceView {
     pub detail: Option<String>,
     /// Cameras: has its own microphone that can be recorded with the video.
     pub has_audio: bool,
+    /// Cameras: the resolutions and frame rates it offers, best first.
+    pub modes: Vec<VideoMode>,
 }
 
 impl From<&DeviceInfo> for DeviceView {
@@ -32,6 +34,7 @@ impl From<&DeviceInfo> for DeviceView {
             name: d.name.clone(),
             detail: d.detail.clone(),
             has_audio: d.kind == DeviceKind::Camera && d.camera_mic.is_some(),
+            modes: d.modes.clone(),
         }
     }
 }
@@ -46,6 +49,8 @@ pub struct InputView {
     pub on: bool,
     /// Cameras: record the camera's own microphone into its video file.
     pub audio: bool,
+    /// Cameras: the chosen resolution and frame rate (`None` = auto).
+    pub mode: Option<VideoMode>,
     /// Id of the connected device this input refers to; `None` = unplugged.
     pub connected: Option<String>,
 }
@@ -127,6 +132,7 @@ pub fn profiles_state(studio: &Studio, store: &ProfileStore) -> CmdResult<Profil
             name: r.input.name,
             on: r.input.on,
             audio: r.input.audio,
+            mode: r.input.mode,
             connected: r.device.map(|d| d.id),
         })
         .collect();
@@ -238,6 +244,29 @@ pub fn set_camera_audio(
             return Err(format!("{} has no microphone of its own", device.name));
         }
         profile.set_audio(device, devices, audio);
+        Ok(())
+    })
+}
+
+/// Record a camera at `mode` (a resolution and frame rate it offers), or
+/// automatically (`None`).
+pub fn set_camera_mode(
+    studio: &Studio,
+    store: &ProfileStore,
+    id: &str,
+    mode: Option<VideoMode>,
+) -> CmdResult<ProfilesView> {
+    edit_profile(studio, store, |profile, devices| {
+        let device = devices
+            .iter()
+            .find(|d| d.id == id)
+            .ok_or_else(|| "that device is no longer connected".to_string())?;
+        if let Some(mode) = mode
+            && !device.modes.contains(&mode)
+        {
+            return Err(format!("{} doesn't offer {mode}", device.name));
+        }
+        profile.set_mode(device, devices, mode);
         Ok(())
     })
 }
@@ -494,6 +523,43 @@ mod tests {
     }
 
     #[test]
+    fn choosing_a_camera_mode() {
+        let studio = studio();
+        let (_dir, store) = store();
+        let hd60 = VideoMode {
+            width: 1920,
+            height: 1080,
+            fps: 60,
+        };
+        let cams = list_devices(&studio).unwrap();
+        assert!(cams[0].modes.contains(&hd60));
+
+        add_input(&studio, &store, "fake-cam-0").unwrap();
+        let view = set_camera_mode(&studio, &store, "fake-cam-0", Some(hd60)).unwrap();
+        assert_eq!(view.inputs[0].mode, Some(hd60));
+        let odd = VideoMode {
+            width: 123,
+            height: 45,
+            fps: 7,
+        };
+        assert!(
+            set_camera_mode(&studio, &store, "fake-cam-0", Some(odd))
+                .unwrap_err()
+                .contains("doesn't offer")
+        );
+        let view = set_camera_mode(&studio, &store, "fake-cam-0", None).unwrap();
+        assert_eq!(view.inputs[0].mode, None, "back to automatic");
+
+        // The chosen mode reaches the device that's opened and recorded.
+        set_camera_mode(&studio, &store, "fake-cam-0", Some(hd60)).unwrap();
+        let out = tempfile::tempdir().unwrap();
+        set_folder(&studio, &store, out.path().to_str().unwrap()).unwrap();
+        start_recording(&studio, &store).unwrap();
+        let report = stop_recording(&studio).unwrap();
+        assert_eq!(report.tracks.len(), 1);
+    }
+
+    #[test]
     fn adding_and_removing_inputs() {
         let studio = studio();
         let (_dir, store) = store();
@@ -520,6 +586,7 @@ mod tests {
             name: Some("Wide".into()),
             on: true,
             audio: false,
+            mode: None,
         });
         store.save(&p).unwrap();
         let view = profiles_state(&studio, &store).unwrap();

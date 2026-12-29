@@ -50,7 +50,7 @@ use tinybooth_core::health::GapDetector;
 use tinybooth_core::preview::{self, encode_bgra_jpeg};
 use tinybooth_core::{
     DeviceInfo, DeviceKind, Error, HealthMeter, PreviewSlot, RecordContext, Result, SharedClock, Source,
-    TrackStats,
+    TrackStats, VideoMode,
 };
 
 use crate::actor::{self, Capture};
@@ -89,12 +89,15 @@ pub fn list() -> Vec<DeviceInfo> {
             .iter()
             .map(|d| {
                 let dims = CMVideoFormatDescriptionGetDimensions(&d.activeFormat().formatDescription());
-                DeviceInfo::new(
-                    d.uniqueID().to_string(),
-                    DeviceKind::Camera,
-                    d.localizedName().to_string(),
-                )
-                .with_detail(format!("{}x{}", dims.width, dims.height))
+                DeviceInfo {
+                    modes: modes(&d),
+                    ..DeviceInfo::new(
+                        d.uniqueID().to_string(),
+                        DeviceKind::Camera,
+                        d.localizedName().to_string(),
+                    )
+                    .with_detail(format!("{}x{}", dims.width, dims.height))
+                }
             })
             .map(|mut camera| {
                 camera.camera_mic = tinybooth_core::device::camera_mic(&camera.name, &mics, BUILT_IN_MIC);
@@ -102,6 +105,99 @@ pub fn list() -> Vec<DeviceInfo> {
             })
             .collect()
     }
+}
+
+/// The resolutions and frame rates `device` offers.
+fn modes(device: &AVCaptureDevice) -> Vec<VideoMode> {
+    // SAFETY: plain property reads.
+    unsafe {
+        let mut found = Vec::new();
+        for format in device.formats().iter() {
+            let dims = CMVideoFormatDescriptionGetDimensions(&format.formatDescription());
+            for range in format.videoSupportedFrameRateRanges().iter() {
+                found.push((
+                    dims.width.max(0) as u32,
+                    dims.height.max(0) as u32,
+                    range.minFrameRate(),
+                    range.maxFrameRate(),
+                ));
+            }
+        }
+        tinybooth_core::device::video_modes(found)
+    }
+}
+
+/// `kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange` and `...FullRange`:
+/// the formats AVFoundation records most efficiently, preferred when a
+/// camera offers the same size in several pixel formats.
+const PREFERRED_SUBTYPES: [u32; 2] = [0x3432_3076, 0x3432_3066]; // '420v', '420f'
+
+/// Switch `device` into `mode`: pick the format with that size whose frame
+/// rates include it, and set the frame rate. Call once the session is running
+/// (a mode set before is undone when it starts).
+///
+/// SAFETY: call on the actor thread that owns the session.
+unsafe fn apply_mode(device: &AVCaptureDevice, info: &DeviceInfo, mode: VideoMode) -> Result<()> {
+    unsafe {
+        let wanted = f64::from(mode.fps);
+        let mut best = None;
+        for format in device.formats().iter() {
+            let dims = CMVideoFormatDescriptionGetDimensions(&format.formatDescription());
+            if dims.width.max(0) as u32 != mode.width || dims.height.max(0) as u32 != mode.height {
+                continue;
+            }
+            // The range that covers the rate, allowing 29.97 for "30".
+            let Some(range) = format
+                .videoSupportedFrameRateRanges()
+                .iter()
+                .find(|r| r.minFrameRate() - 0.5 <= wanted && wanted <= r.maxFrameRate() + 0.5)
+            else {
+                continue;
+            };
+            let subtype = format.formatDescription().media_sub_type();
+            let preferred = PREFERRED_SUBTYPES.contains(&subtype);
+            if best.is_none() || preferred {
+                best = Some((format.clone(), range.clone()));
+                if preferred {
+                    break;
+                }
+            }
+        }
+        let (format, range) =
+            best.ok_or_else(|| Error::device(info, format!("doesn't offer {mode} any more")))?;
+
+        // One frame's duration. Asking for a rate outside the range makes
+        // AVFoundation throw, so stay inside it: "30" on a 29.97 camera
+        // becomes 29.97.
+        let duration = if wanted >= range.maxFrameRate() {
+            range.minFrameDuration()
+        } else if wanted <= range.minFrameRate() {
+            range.maxFrameDuration()
+        } else {
+            CMTime::new(1, mode.fps as i32)
+        };
+
+        device
+            .lockForConfiguration()
+            .map_err(|e| Error::device(info, format!("cannot change camera settings: {}", describe(&e))))?;
+        let result = objc_try(info, &format!("cannot switch to {mode}"), || {
+            device.setActiveFormat(&format);
+            device.setActiveVideoMinFrameDuration(duration);
+            device.setActiveVideoMaxFrameDuration(duration);
+        });
+        device.unlockForConfiguration();
+        result
+    }
+}
+
+/// Run AVFoundation calls that may throw an Objective-C exception (e.g. a
+/// setting the camera rejects), turning one into an error instead of letting
+/// it abort the whole app.
+fn objc_try<R>(device: &DeviceInfo, what: &str, f: impl FnOnce() -> R) -> Result<R> {
+    objc2::exception::catch(std::panic::AssertUnwindSafe(f)).map_err(|e| {
+        let reason = e.map(|e| e.to_string()).unwrap_or_else(|| "unknown error".into());
+        Error::device(device, format!("{what}: {reason}"))
+    })
 }
 
 /// AVFoundation's id for the Mac's built-in microphone.
@@ -413,11 +509,17 @@ impl CameraCapture {
                 return Err(e);
             }
 
-            let preset: &AVCaptureSessionPreset = match AVCaptureSessionPreset1920x1080 {
-                p if session.canSetSessionPreset(p) => p,
-                _ => AVCaptureSessionPresetHigh,
-            };
-            session.setSessionPreset(preset);
+            // Automatic: 1080p if the camera can, otherwise its best. A chosen
+            // mode is set on the camera itself below, once the session is
+            // configured; macOS then switches the session to "input priority"
+            // (the camera's format decides) by itself.
+            if device.video_mode.is_none() {
+                let preset: &AVCaptureSessionPreset = match AVCaptureSessionPreset1920x1080 {
+                    p if session.canSetSessionPreset(p) => p,
+                    _ => AVCaptureSessionPresetHigh,
+                };
+                session.setSessionPreset(preset);
+            }
 
             let output = AVCaptureMovieFileOutput::new();
             // Write a recoverable fragment every 2 s: a crash loses at most that.
@@ -429,10 +531,7 @@ impl CameraCapture {
             session.addOutput(&output);
 
             // The small frame feed for health and previews.
-            let dims = CMVideoFormatDescriptionGetDimensions(&av_device.activeFormat().formatDescription());
-            let (pw, ph) = preview::preview_size(dims.width.max(0) as u32, dims.height.max(0) as u32);
             let frames = AVCaptureVideoDataOutput::new();
-            frames.setVideoSettings(Some(&small_bgra_settings(pw, ph)));
             frames.setAlwaysDiscardsLateVideoFrames(true);
             let queue = DispatchQueue::new(&format!("tinybooth.{}.frames", device.label()), None);
             if session.canAddOutput(&frames) {
@@ -440,14 +539,19 @@ impl CameraCapture {
             }
             session.commitConfiguration();
 
-            // Now that the format is settled, tell the health meter the frame rate.
-            let frame = av_device.activeVideoMinFrameDuration().seconds();
-            let fps = if frame.is_finite() && frame > 0.0 {
-                1.0 / frame
-            } else {
-                DEFAULT_FPS
+            // Previews are small copies with the recording's shape. Set before
+            // the mode below: changing an output's settings later makes the
+            // session re-apply its own choice of format.
+            let (width, height) = match device.video_mode {
+                Some(mode) => (mode.width, mode.height),
+                None => {
+                    let dims =
+                        CMVideoFormatDescriptionGetDimensions(&av_device.activeFormat().formatDescription());
+                    (dims.width.max(0) as u32, dims.height.max(0) as u32)
+                }
             };
-            feed.set_fps(fps);
+            let (pw, ph) = preview::preview_size(width, height);
+            frames.setVideoSettings(Some(&small_bgra_settings(pw, ph)));
             let frame_delegate = VideoFrameDelegate::new(feed.clone());
             frames.setSampleBufferDelegate_queue(
                 Some(ProtocolObject::from_ref(&*frame_delegate)),
@@ -458,6 +562,21 @@ impl CameraCapture {
             if !session.isRunning() {
                 return Err(Error::device(&device, "camera did not start"));
             }
+
+            // A chosen mode is set once the session runs: setting it earlier
+            // is undone when the session starts.
+            if let Some(mode) = device.video_mode {
+                apply_mode(&av_device, &device, mode)?;
+            }
+
+            // Now that the format is settled, tell the health meter the frame rate.
+            let frame = av_device.activeVideoMinFrameDuration().seconds();
+            let fps = if frame.is_finite() && frame > 0.0 {
+                1.0 / frame
+            } else {
+                DEFAULT_FPS
+            };
+            feed.set_fps(fps);
 
             let dims = CMVideoFormatDescriptionGetDimensions(&av_device.activeFormat().formatDescription());
             Ok(CameraCapture {

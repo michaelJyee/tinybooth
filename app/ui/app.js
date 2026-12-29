@@ -497,6 +497,7 @@ function deviceRow(d) {
         <div class="row-name">${nameHtml(d)}</div>
         <div class="row-detail">${detail}</div>
         ${permissionLine(d)}
+        ${on ? modePicker(d) : ""}
         ${on ? audioCheck(d) : ""}
         ${preview}
       </span>
@@ -536,6 +537,89 @@ async function allowAccess(kind) {
   } catch (e) {
     showError(e);
   }
+}
+
+// Cameras: resolution and frame rate, as two small pickers. "Auto" lets
+// Tinybooth choose (1080p if the camera can). Frame rates follow the chosen
+// resolution.
+const ASPECTS = [[16, 9], [4, 3], [3, 2], [1, 1], [9, 16], [3, 4], [2, 3], [21, 9]];
+
+function aspectName(width, height) {
+  const ratio = width / height;
+  const near = ASPECTS.find(([w, h]) => Math.abs(ratio / (w / h) - 1) < 0.025);
+  return near ? `${near[0]}:${near[1]}` : "";
+}
+
+/** Distinct resolutions a camera offers, biggest first. */
+function resolutions(device) {
+  const seen = new Map();
+  for (const m of device.modes || []) {
+    const key = `${m.width}x${m.height}`;
+    if (!seen.has(key)) seen.set(key, { width: m.width, height: m.height });
+  }
+  return [...seen.values()];
+}
+
+function ratesFor(device, width, height) {
+  return (device.modes || [])
+    .filter((m) => m.width === width && m.height === height)
+    .map((m) => m.fps)
+    .sort((a, b) => b - a);
+}
+
+function modePicker(device) {
+  if (device.kind !== "camera" || !(device.modes || []).length) return "";
+  const mode = inputFor(device)?.mode || null;
+  const id = escapeHtml(device.id);
+  const disabled = state.recording ? "disabled" : "";
+  const resOptions = resolutions(device).map(({ width, height }) => {
+    const value = `${width}x${height}`;
+    const aspect = aspectName(width, height);
+    const selected = mode && mode.width === width && mode.height === height ? "selected" : "";
+    return `<option value="${value}" ${selected}>${width}×${height}${aspect ? ` · ${aspect}` : ""}</option>`;
+  }).join("");
+  const fps = mode
+    ? `<select class="mode-select" data-fps="${id}" aria-label="Frame rate" ${disabled}>
+        ${ratesFor(device, mode.width, mode.height).map((r) =>
+          `<option value="${r}" ${r === mode.fps ? "selected" : ""}>${r} fps</option>`).join("")}
+      </select>`
+    : "";
+  return `
+    <div class="mode-picker">
+      <select class="mode-select" data-res="${id}" aria-label="Resolution" ${disabled}
+              title="Resolution to record in">
+        <option value="" ${mode ? "" : "selected"}>Auto resolution</option>
+        ${resOptions}
+      </select>
+      ${fps}
+    </div>`;
+}
+
+function setCameraMode(id, mode) {
+  if (state.recording) return;
+  const device = state.devices.find((d) => d.id === id);
+  const existing = device && inputFor(device);
+  if (existing) existing.mode = mode;
+  forgetLive(id); // the camera re-opens in the new mode
+  render();
+  changeProfile("set_camera_mode", { id, mode });
+}
+
+function onModeChange(select) {
+  const id = select.dataset.res || select.dataset.fps;
+  const device = state.devices.find((d) => d.id === id);
+  if (!device) return;
+  const current = inputFor(device)?.mode || null;
+  if (select.dataset.res !== undefined) {
+    if (!select.value) return setCameraMode(id, null);
+    const [width, height] = select.value.split("x").map(Number);
+    // Keep the frame rate if this resolution has it, else 30, else the fastest.
+    const rates = ratesFor(device, width, height);
+    const fps = current && rates.includes(current.fps) ? current.fps
+      : rates.includes(30) ? 30 : rates[0];
+    return setCameraMode(id, { width, height, fps });
+  }
+  if (current) setCameraMode(id, { ...current, fps: Number(select.value) });
 }
 
 // Cameras with their own microphone: record its sound into the video file.
@@ -687,6 +771,8 @@ function removeInput(kind, deviceId) {
 }
 
 function onToggle(event) {
+  const mode = event.target.closest("select[data-res], select[data-fps]");
+  if (mode) return onModeChange(mode);
   const audio = event.target.closest("input[data-audio]");
   if (audio) return setCameraAudio(audio.dataset.audio, audio.checked);
   const input = event.target.closest("input[data-id]");

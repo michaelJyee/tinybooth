@@ -81,8 +81,14 @@ impl FakeBackend {
 
     /// A realistic studio: three cameras, three microphones, one screen.
     pub fn demo() -> Self {
-        let cam =
-            |id: &str, name: &str| DeviceInfo::new(id, DeviceKind::Camera, name).with_detail("1920x1080");
+        let cam = |id: &str, name: &str| DeviceInfo {
+            modes: crate::device::video_modes([
+                (3840, 2160, 1.0, 30.0),
+                (1920, 1080, 1.0, 60.0),
+                (1280, 720, 1.0, 60.0),
+            ]),
+            ..DeviceInfo::new(id, DeviceKind::Camera, name).with_detail("1920x1080")
+        };
         let mic = |id: &str, name: &str| {
             DeviceInfo::new(id, DeviceKind::Microphone, name).with_detail("48 kHz · 1 ch")
         };

@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use tauri::{Manager, RunEvent, State, WindowEvent};
 use tinybooth_core::profile::config_dir;
-use tinybooth_core::{DeviceKind, Permission, ProfileStore, Status, Studio};
+use tinybooth_core::{DeviceKind, Permission, ProfileStore, Status, Studio, VideoMode};
 
 use crate::commands::{CmdResult, DeviceView, ProfilesView, ReportView};
 
@@ -186,6 +186,20 @@ async fn add_input(
     with_profiles(&studio, &profiles, move |s, p| commands::add_input(s, p, &id)).await
 }
 
+/// Record a camera at a chosen resolution and frame rate (`null` = auto).
+#[tauri::command]
+async fn set_camera_mode(
+    studio: State<'_, SharedStudio>,
+    profiles: State<'_, SharedProfiles>,
+    id: String,
+    mode: Option<VideoMode>,
+) -> CmdResult<ProfilesView> {
+    with_profiles(&studio, &profiles, move |s, p| {
+        commands::set_camera_mode(s, p, &id, mode)
+    })
+    .await
+}
+
 /// Record (or not) a camera's own microphone with its video.
 #[tauri::command]
 async fn set_camera_audio(
@@ -292,6 +306,7 @@ fn main() {
             delete_profile,
             set_input,
             set_camera_audio,
+            set_camera_mode,
             add_input,
             forget_input,
             set_folder,

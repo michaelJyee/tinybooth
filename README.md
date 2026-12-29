@@ -124,6 +124,13 @@ its name or settings. Only the switch turns it on or off; clicking elsewhere
 on its row does nothing. To take an input out of the list, hover over it and
 click **×**.
 
+**Resolution and frame rate.** A switched-on camera has two small pickers:
+the resolution (with its shape, such as 16:9, 4:3 or 9:16 for portrait) and
+the frame rate, listing only what that camera offers. **Auto resolution**
+records 1080p if the camera can, otherwise its best. The choice is saved in
+the profile; a profile used with a camera that doesn't offer the saved mode
+falls back to Auto.
+
 **Camera audio.** Many webcams (and an iPhone used as a camera) have their
 own microphone. For those, a switched-on camera shows **Record audio from
 this camera**: tick it to record that microphone's sound into the camera's
@@ -140,7 +147,8 @@ left ("Default" to begin with). Click its name to switch profiles or to
 create, duplicate, rename or delete one. Each profile remembers:
 
 - **which inputs you added, and which are switched on**;
-- **which cameras record their own audio**;
+- **each camera's resolution and frame rate, and whether it records its own
+  audio**;
 - **a name for each input.** Hover over an input and click ✎ to name it,
   e.g. "Host". The name is used in the file name (`cam0-host.mov`) and in
   `session.json`. Leave it blank to go back to the device's own name;

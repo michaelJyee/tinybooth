@@ -28,6 +28,10 @@
   ].map(([id, kind, index, name, detail]) => ({
     id, kind, name, detail,
     has_audio: id === "fake-cam-1",
+    modes: kind !== "camera" ? [] : [
+      [3840, 2160, [30, 25, 24]], [1920, 1440, [30]], [1920, 1080, [60, 30, 25, 24]],
+      [1080, 1920, [30]], [1280, 720, [60, 30]], [640, 480, [30]],
+    ].flatMap(([width, height, rates]) => rates.map((fps) => ({ width, height, fps }))),
     label: ({ camera: "cam", microphone: "mic", screen: "screen" })[kind] + index,
   }));
 
@@ -51,7 +55,8 @@
       name: "Podcast",
       folder: "/Users/you/Movies/Podcast",
       inputs: [
-        input("fake-cam-0", "Host"), { ...input("fake-cam-1", "Guest"), audio: true }, input("fake-mic-0", "Host"),
+        { ...input("fake-cam-0", "Host"), mode: { width: 3840, height: 2160, fps: 30 } },
+        { ...input("fake-cam-1", "Guest"), audio: true }, input("fake-mic-0", "Host"),
         input("fake-mic-1", "Guest"), input("fake-mic-2", "Room", false),
         { kind: "camera", device_id: "gone", device_name: "Old Webcam", name: "Wide shot", on: false },
       ],
@@ -181,6 +186,11 @@
       screen: opts.has("noperm") ? "denied" : "granted",
     }),
     allow_access: ({ kind }) => (opts.has("noperm") && kind === "screen" ? "denied" : "granted"),
+    set_camera_mode: ({ id, mode }) => {
+      const input = profiles[active].inputs.find((i) => i.device_id === id);
+      if (input) input.mode = mode;
+      return view();
+    },
     add_input: ({ id }) => {
       const p = profiles[active];
       const d = devices.find((x) => x.id === id);

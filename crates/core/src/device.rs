@@ -93,6 +93,56 @@ pub struct DeviceInfo {
     /// Cameras only: also record the camera's microphone into its video file.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub record_audio: bool,
+    /// Cameras only: the resolutions and frame rates it offers, best first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub modes: Vec<VideoMode>,
+    /// Cameras only: the mode to record in. `None` = automatic (1080p if the
+    /// camera can, otherwise its best).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_mode: Option<VideoMode>,
+}
+
+/// A camera's resolution and frame rate, e.g. 1920×1080 at 30 fps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct VideoMode {
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+}
+
+impl fmt::Display for VideoMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}×{} · {} fps", self.width, self.height, self.fps)
+    }
+}
+
+/// Frame rates offered from a camera's (often continuous) ranges.
+const COMMON_FPS: [u32; 6] = [60, 50, 30, 25, 24, 15];
+
+/// Turn what a camera reports, one `(width, height, min fps, max fps)` per
+/// format, into a tidy list of modes: the common frame rates each range
+/// covers plus its top rate, without duplicates, biggest and fastest first.
+pub fn video_modes(formats: impl IntoIterator<Item = (u32, u32, f64, f64)>) -> Vec<VideoMode> {
+    let mut modes: Vec<VideoMode> = Vec::new();
+    for (width, height, min, max) in formats {
+        if width == 0 || height == 0 || max.is_nan() || max < 1.0 {
+            continue;
+        }
+        let top = max.round() as u32;
+        let rates = COMMON_FPS
+            .iter()
+            .copied()
+            .filter(|&r| f64::from(r) >= min - 0.5 && f64::from(r) <= max + 0.5)
+            .chain([top]);
+        for fps in rates {
+            let mode = VideoMode { width, height, fps };
+            if !modes.contains(&mode) {
+                modes.push(mode);
+            }
+        }
+    }
+    modes.sort_by_key(|m| std::cmp::Reverse((u64::from(m.width) * u64::from(m.height), m.fps)));
+    modes
 }
 
 impl DeviceInfo {
@@ -107,6 +157,8 @@ impl DeviceInfo {
             nickname: None,
             camera_mic: None,
             record_audio: false,
+            modes: Vec::new(),
+            video_mode: None,
         }
     }
 
@@ -315,5 +367,33 @@ mod tests {
         let mut two = mics.clone();
         two.push(("usb-insta-2".into(), "Insta360 Link".into()));
         assert_eq!(camera_mic("Insta360 Virtual Camera", &two, ""), None);
+    }
+
+    #[test]
+    fn video_modes_offer_common_rates_biggest_first() {
+        let modes = video_modes([
+            (1280, 720, 1.0, 60.0),
+            (1920, 1080, 5.0, 30.0),
+            (1920, 1080, 5.0, 30.0), // the same, in another pixel format
+            (3840, 2160, 29.97, 29.97),
+            (0, 0, 1.0, 30.0), // nonsense is skipped
+        ]);
+        let labels: Vec<String> = modes.iter().map(|m| m.to_string()).collect();
+        assert_eq!(
+            labels,
+            [
+                "3840×2160 · 30 fps",
+                "1920×1080 · 30 fps",
+                "1920×1080 · 25 fps",
+                "1920×1080 · 24 fps",
+                "1920×1080 · 15 fps",
+                "1280×720 · 60 fps",
+                "1280×720 · 50 fps",
+                "1280×720 · 30 fps",
+                "1280×720 · 25 fps",
+                "1280×720 · 24 fps",
+                "1280×720 · 15 fps",
+            ]
+        );
     }
 }

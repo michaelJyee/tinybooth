@@ -28,7 +28,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::device::{DeviceInfo, DeviceKind};
+use crate::device::{DeviceInfo, DeviceKind, VideoMode};
 use crate::error::{Error, Result};
 use crate::naming::slug;
 use crate::studio::default_output_root;
@@ -75,6 +75,9 @@ pub struct ProfileInput {
     /// Cameras: also record the camera's own microphone into its video.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub audio: bool,
+    /// Cameras: the resolution and frame rate to record in (`None` = auto).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<VideoMode>,
 }
 
 /// A profile input together with the connected device it refers to.
@@ -244,6 +247,7 @@ impl Profile {
                     name: None,
                     on: false,
                     audio: false,
+                    mode: None,
                 });
                 self.inputs.len() - 1
             }
@@ -269,6 +273,11 @@ impl Profile {
         self.input_mut(device, devices).audio = audio;
     }
 
+    /// Record a camera in `mode` (`None` = automatic).
+    pub fn set_mode(&mut self, device: &DeviceInfo, devices: &[DeviceInfo], mode: Option<VideoMode>) {
+        self.input_mut(device, devices).mode = mode;
+    }
+
     /// Add a device to this profile, switched on. Already added: just
     /// switched on.
     pub fn add(&mut self, device: &DeviceInfo, devices: &[DeviceInfo]) {
@@ -286,6 +295,9 @@ impl Profile {
 fn apply(device: &DeviceInfo, input: &ProfileInput) -> DeviceInfo {
     let mut d = device.clone().with_nickname(input.name.as_deref());
     d.record_audio = input.audio && d.kind == DeviceKind::Camera && d.camera_mic.is_some();
+    // A mode this camera doesn't offer (say, the profile came from another
+    // Mac) falls back to automatic rather than failing.
+    d.video_mode = input.mode.filter(|m| d.modes.contains(m));
     d
 }
 
@@ -603,6 +615,36 @@ mod tests {
         p.set_name(&cam0, &devices, Some(" "));
         assert_eq!(p.inputs.len(), 3, "switched off and unnamed, but still added");
         assert_eq!(p.inputs[0].name, None);
+    }
+
+    #[test]
+    fn camera_modes_are_used_only_if_the_camera_offers_them() {
+        let mut devices = devices();
+        let hd = VideoMode {
+            width: 1920,
+            height: 1080,
+            fps: 30,
+        };
+        let uhd = VideoMode {
+            width: 3840,
+            height: 2160,
+            fps: 30,
+        };
+        devices[0].modes = vec![hd];
+        let cam0 = devices[0].clone();
+        let mut p = Profile::new("Modes");
+        p.add(&cam0, &devices);
+        p.set_mode(&cam0, &devices, Some(hd));
+        assert_eq!(p.live_devices(&devices)[0].video_mode, Some(hd));
+        p.set_mode(&cam0, &devices, Some(uhd));
+        assert_eq!(
+            p.live_devices(&devices)[0].video_mode,
+            None,
+            "not offered: automatic"
+        );
+        let json = serde_json::to_string(&p).unwrap();
+        let back: Profile = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.inputs[0].mode, Some(uhd), "the choice itself is kept");
     }
 
     #[test]

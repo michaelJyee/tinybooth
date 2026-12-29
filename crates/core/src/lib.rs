@@ -42,7 +42,7 @@ pub mod studio;
 
 pub use backend::{Backend, CompositeBackend, Permission, RecordContext, Source, TrackStats};
 pub use clock::{Clock, ManualClock, MonotonicClock, SharedClock};
-pub use device::{DeviceInfo, DeviceKind};
+pub use device::{DeviceInfo, DeviceKind, VideoMode};
 pub use error::{Error, Result};
 pub use health::{Health, HealthLevel, HealthMeter};
 pub use manifest::{SessionManifest, TrackEntry};

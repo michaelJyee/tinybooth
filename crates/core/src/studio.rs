@@ -422,9 +422,13 @@ pub fn default_output_root() -> PathBuf {
     }
 }
 
-/// Same device, opened the same way (so an open one can be reused).
+/// Same device, opened the same way (so an open one can be reused). A
+/// camera whose audio or mode changed is opened again.
 fn same_setup(a: &DeviceInfo, b: &DeviceInfo) -> bool {
-    a.id == b.id && a.kind == b.kind && a.records_camera_audio() == b.records_camera_audio()
+    a.id == b.id
+        && a.kind == b.kind
+        && a.records_camera_audio() == b.records_camera_audio()
+        && a.video_mode == b.video_mode
 }
 
 /// The permissions needed to open `device`: a camera recording its own
@@ -532,6 +536,23 @@ mod tests {
         studio.release();
         assert!(studio.status().tracks.is_empty());
         assert_eq!(log.count("close"), 3);
+    }
+
+    #[test]
+    fn changing_the_camera_mode_reopens_the_camera() {
+        let backend = FakeBackend::demo();
+        let log = backend.log();
+        let studio = Studio::new(Box::new(backend));
+        let mut cam = ids(&studio, &["cam0"]);
+        studio.select(&cam).unwrap();
+        cam[0].video_mode = Some(crate::VideoMode {
+            width: 1280,
+            height: 720,
+            fps: 60,
+        });
+        studio.select(&cam).unwrap();
+        studio.select(&cam).unwrap();
+        assert_eq!(log.count("open"), 2, "once more for the new mode, then reused");
     }
 
     #[test]
