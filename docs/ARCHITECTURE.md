@@ -333,6 +333,7 @@ hardware.
 [Tauri](https://tauri.app) shows a web page (`app/ui/`) in a native window,
 using the system's own web view, and lets its JavaScript call Rust functions.
 
+- `ui/intro.js`: the ASCII intro shown while the app loads.
 - `ui/index.html`, `ui/style.css`, `ui/app.js`: the interface. Plain
   HTML/CSS/JS, no framework, no build step.
 - `src/main.rs`: registers the commands JavaScript can call

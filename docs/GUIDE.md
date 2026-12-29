@@ -52,6 +52,9 @@ Quit Tinybooth before updating. None of these touch your recordings.
 
 ## Using the app
 
+A short intro plays while the app loads; click or press any key to skip it.
+With **Reduce motion** on (System Settings → Accessibility), it's a still picture.
+
 1. Click **Add Camera**, **Add Microphone** or **Add Screen** (on
    the right of each section) and pick the inputs you want. Only the inputs
    you add are listed. Each one opens right away:

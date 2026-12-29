@@ -14,6 +14,7 @@
 //   #record                         start recording right after loading
 //   #fast=20                        recordings run 20 times as fast (to fill the tracks)
 //   #saved                          record ~4 s, then stop (shows the result)
+//   #intro                          play the intro (#intro=1200: stand still at 1.2 s)
 //   #dark                           switch to dark mode
 //   #failed                         with #saved: one track failed
 //   #error                          make start fail with a permission error
@@ -22,6 +23,8 @@
 "use strict";
 (() => {
   const opts = new URLSearchParams(location.hash.slice(1));
+  if (opts.has("intro")) document.getElementById("intro").dataset.time = opts.get("intro");
+  else document.getElementById("intro").remove();
   const devices = [
     ["fake-cam-0", "camera", 0, "Built-in Camera", "1920x1080"],
     ["fake-cam-1", "camera", 1, "USB Camera A", "1920x1080"],

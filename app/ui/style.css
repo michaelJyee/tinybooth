@@ -100,6 +100,11 @@ button:focus-visible, input:focus-visible + .switch {
   outline-offset: 2px;
 }
 
+/* The intro: over everything. Its canvas covers the app once it's drawn. */
+.intro { position: fixed; inset: 0; z-index: 100; background: var(--bg); }
+.intro.drawn { background: none; }
+.intro canvas { display: block; width: 100%; height: 100%; }
+
 /* Room for the close / minimize / full-screen buttons, which sit at 20px from
    the left (like the content below) and 22px from the top: see
    trafficLightPosition in tauri.conf.json. */

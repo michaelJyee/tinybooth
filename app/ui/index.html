@@ -7,6 +7,9 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
+  <!-- The intro (intro.js): covers the app while it loads, then goes away. -->
+  <div class="intro" id="intro" aria-hidden="true"><canvas></canvas></div>
+
   <!-- The window has no title bar. Elements marked data-tauri-drag-region
        (this strip, the header and the bottom bar) move the window; this
        needs the core:window:allow-start-dragging permission in
@@ -146,5 +149,6 @@
   </footer>
 
   <script src="app.js"></script>
+  <script src="intro.js"></script>
 </body>
 </html>
