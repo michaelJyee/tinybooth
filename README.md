@@ -53,6 +53,8 @@ You pick your sources, press record, and get clean separate files.
 - **Small camera previews.** Each switched-on camera shows a 200-pixel live
   picture, so you know it's pointed the right way. Previews never slow the
   recording down (see [below](#previews-and-performance)).
+- **Light and dark.** Follows your Mac's setting until you pick one with the
+  switch at the top right.
 - **Checks permissions first.** If macOS blocks the camera, microphone or
   screen, Tinybooth tells you exactly which setting to change.
 
@@ -71,20 +73,58 @@ for how to add one.
 
 ## Getting started
 
-**Just want the app?** Install it with [Homebrew](https://brew.sh)
-(Apple Silicon Mac, macOS 14 or later):
+### Install with Homebrew
 
-```sh
-brew tap michaeljyee/tinybooth https://github.com/michaelJyee/tinybooth
-brew install --cask michaeljyee/tinybooth/tinybooth
-```
+The easiest way to get the app. You need a Mac with Apple Silicon (M1 or
+later) and macOS 14 or later.
 
-`brew upgrade` then keeps it up to date. Or download the latest zip from the
+1. **Get Homebrew**, if you don't have it: follow the one-line install on
+   [brew.sh](https://brew.sh). To check, open **Terminal** and run
+   `brew --version`.
+2. **Add the Tinybooth tap.** A tap is a place Homebrew looks for apps; this
+   repository is one. You only do this once:
+
+   ```sh
+   brew tap michaeljyee/tinybooth https://github.com/michaelJyee/tinybooth
+   ```
+
+3. **Install the app:**
+
+   ```sh
+   brew install --cask michaeljyee/tinybooth/tinybooth
+   ```
+
+4. **Open Tinybooth** from your Applications folder, or run
+   `open -a Tinybooth`. macOS asks for the camera, microphone and screen the
+   first time you use each one (see [Permissions](#permissions-macos)).
+
+| To…                                       | Run                                                    |
+|-------------------------------------------|--------------------------------------------------------|
+| Update to the latest version              | `brew update && brew upgrade --cask michaeljyee/tinybooth/tinybooth` |
+| Uninstall                                 | `brew uninstall --cask michaeljyee/tinybooth/tinybooth` |
+| Uninstall and delete profiles and settings | `brew uninstall --zap --cask michaeljyee/tinybooth/tinybooth` |
+| Remove the tap (after uninstalling)       | `brew untap michaeljyee/tinybooth`                     |
+
+Quit Tinybooth before updating. None of these touch your recordings.
+
+- **"It seems there is already an App at '/Applications/Tinybooth.app'"**: you
+  installed Tinybooth by hand earlier. Move that copy to the Trash and install
+  again. Your profiles are kept.
+- **Not notarized yet.** Apple hasn't checked the app, so macOS would normally
+  block it the first time. The Homebrew install clears that block for you.
+- Homebrew installs the desktop app only. For the `tinybooth` command, see
+  [Build it yourself](#build-it-yourself).
+
+### Download it by hand
+
+Download the latest zip from the
 [Releases](https://github.com/michaelJyee/tinybooth/releases) page, unzip it
 and drag **Tinybooth** into Applications. The release notes explain the
 one-time "Open Anyway" step.
 
-To build it yourself, you need [Rust](https://rustup.rs) (1.85 or newer) and, on macOS, Xcode's
+### Build it yourself
+
+You need [Rust](https://rustup.rs) (1.85 or newer) and, on macOS, Xcode's
 command-line tools (`xcode-select --install`).
 
 ```sh
