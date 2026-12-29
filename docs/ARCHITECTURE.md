@@ -461,7 +461,7 @@ Separate files are only useful if you can line them up. The approach:
 
 **Clock drift.** Over a long recording, separate USB microphones slowly
 drift apart because each has its own crystal. Tinybooth records start
-offsets but doesn't (yet) resample audio. The README recommends one audio
+offsets but doesn't (yet) resample audio. The guide recommends one audio
 interface for long sessions.
 
 ---

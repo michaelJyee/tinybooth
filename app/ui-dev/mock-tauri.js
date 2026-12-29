@@ -11,6 +11,7 @@
 //   #menu                           open the profile menu after loading
 //   #record                         start recording right after loading
 //   #saved                          record ~1.5 s, then stop (shows the result card)
+//   #dark                           switch to dark mode
 //   #error                          make start fail with a permission error
 //
 // Like TINYBOOTH_FAKE=1, cam2 shows "struggling" (yellow) and mic2 "dropping" (red).
@@ -353,6 +354,13 @@
       document.getElementById("profile-button").click();
       document.querySelector('[data-menu="new"]').click();
     }, 500));
+  }
+  // #dark: click the light/dark switch if it isn't dark already.
+  if (opts.has("dark")) {
+    window.addEventListener("load", () => setTimeout(() => {
+      const toggle = document.getElementById("theme");
+      if (toggle.getAttribute("aria-checked") !== "true") toggle.click();
+    }, 200));
   }
   if (opts.has("menu")) {
     window.addEventListener("load", () => setTimeout(() => document.getElementById("profile-button").click(), 500));
