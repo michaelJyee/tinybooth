@@ -73,6 +73,8 @@ const KIND_ICONS = {
   screen: `<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="9" rx="1.5"/><path d="M5.5 14.5h5M8 11.5v3"/></svg>`,
 };
 
+const PHONE_ICON = `<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="1.5" width="8" height="13" rx="2"/><path d="M7 12.5h2"/></svg>`;
+
 // ---------------------------------------------------------------- storage --
 
 function load(key, fallback) {
@@ -425,6 +427,16 @@ async function refreshDevices() {
   }
 }
 
+/// "Add screen capture" is open: a phone plugged in now shows up in it.
+async function refreshSheetPhones() {
+  const phones = (devices) => devices.filter((d) => d.phone).map((d) => d.id).join();
+  const devices = await invoke("list_devices").catch(() => null);
+  if (!devices || $("screen-sheet").hidden || phones(devices) === phones(state.devices)) return;
+  state.devices = devices;
+  sheet.picked = sheet.picked.filter((id) => deviceById(id));
+  renderSheet();
+}
+
 /// The periodic check, skipped while it would get in the way: recording,
 /// typing a name, or a menu or dialog open (redrawing would close them).
 function checkDevicesNow() {
@@ -433,6 +445,7 @@ function checkDevicesNow() {
     || !$("add-menu").hidden || !$("profile-menu").hidden
     || !$("dialog").hidden || !$("screen-sheet").hidden || !$("result").hidden;
   if (!inTheWay) refreshDevices();
+  else if (!document.hidden && !$("screen-sheet").hidden) refreshSheetPhones();
 }
 
 // "30 fps · 8.1 Mb/s · 2 drops" — what a switched-on device is doing.
@@ -543,14 +556,15 @@ function savePathHtml(d) {
 // Inputs macOS hasn't given access to yet: a button to ask (or to open the
 // right page of System Settings if the answer was no).
 function permissionLine(device) {
-  const perm = state.permissions[device.kind];
+  const kind = device.phone ? "camera" : device.kind; // macOS treats phones as cameras
+  const perm = state.permissions[kind];
   if (!perm || perm === "granted" || state.recording) return "";
-  const what = { camera: "cameras", microphone: "microphones", screen: "the screen" }[device.kind];
-  const note = device.kind === "screen" ? " Restart Tinybooth after allowing it." : "";
+  const what = { camera: "cameras", microphone: "microphones", screen: "the screen" }[kind];
+  const note = kind === "screen" ? " Restart Tinybooth after allowing it." : "";
   return `
     <div class="permission" title="macOS hasn't allowed Tinybooth to use ${what}.${note}">
       <span>No permission</span>
-      <button class="allow" data-allow="${device.kind}">Allow access…</button>
+      <button class="allow" data-allow="${kind}">Allow access…</button>
     </div>`;
 }
 
@@ -657,6 +671,7 @@ function onModeChange(select) {
 function audioCheck(device) {
   if (!device.has_audio) return "";
   const label = device.kind === "camera" ? "Record audio from this camera"
+    : device.phone ? `Record audio from ${escapeHtml(device.name)}`
     : device.app ? `Record audio from ${escapeHtml(device.app)}` : "Record this Mac's audio";
   const audio = Boolean(inputFor(device)?.audio);
   return `
@@ -1023,14 +1038,16 @@ function closeScreenSheet() {
   sheet.lastFocus?.focus?.();
 }
 
-/// The cards: displays, and applications (each once; windows are in its menu).
+/// The cards: displays, phones, and applications (each once; windows are in
+/// its menu).
 function sheetCards() {
   const screens = state.devices.filter((d) => d.kind === "screen");
   const q = sheet.query.trim().toLowerCase();
   const matches = (d) => !q || [d.name, d.detail, ...windowsOf(d).map((w) => w.window)]
     .some((t) => (t || "").toLowerCase().includes(q));
   return [
-    screens.filter((d) => !d.app && matches(d)),
+    screens.filter((d) => !d.app && !d.phone && matches(d)),
+    screens.filter((d) => d.phone && matches(d)),
     screens.filter((d) => d.app && !d.window && matches(d)),
   ];
 }
@@ -1049,12 +1066,13 @@ function isAdded(id) {
 function sheetCard(d) {
   const added = isAdded(d.id);
   const checked = sheet.picked.includes(d.id);
-  const thumb = sheet.thumbs[d.id];
+  const thumb = d.phone ? null : sheet.thumbs[d.id];
   const detail = (d.detail || "") + (added ? ", added" : "");
   // The app's own icon; its first letter until (or unless) that loads.
   const icon = sheet.icons[d.id];
-  // Displays: a monitor.
-  const letter = !d.app ? `<span class="sheet-letter sheet-display" aria-hidden="true">${KIND_ICONS.screen}</span>` : icon
+  // Displays: a monitor. Phones: a phone, also in place of a picture (one
+  // would take seconds to get).
+  const letter = !d.app ? `<span class="sheet-letter sheet-display" aria-hidden="true">${d.phone ? PHONE_ICON : KIND_ICONS.screen}</span>` : icon
     ? `<img class="sheet-icon" src="${icon}" alt="">`
     : `<span class="sheet-letter" data-icon-of="${escapeHtml(d.id)}" aria-hidden="true">${escapeHtml(d.name.trim()[0]?.toUpperCase() || "?")}</span>`;
   // A picked app with several windows: all of them, or just one?
@@ -1067,7 +1085,7 @@ function sheetCard(d) {
     : "";
   return `<div class="sheet-card-wrap">
       <button class="sheet-card" role="checkbox" aria-checked="${checked}" data-pick="${escapeHtml(d.id)}" ${added ? "disabled" : ""}>
-        <span class="sheet-thumb ${thumb === undefined ? "waiting" : ""}">${thumb ? `<img src="${thumb}" alt="">` : ""}</span>
+        <span class="sheet-thumb ${thumb === undefined ? "waiting" : ""}">${thumb ? `<img src="${thumb}" alt="">` : d.phone ? PHONE_ICON : ""}</span>
         <span class="sheet-card-foot">
           ${letter}
           <span class="sheet-card-text">
@@ -1082,7 +1100,7 @@ function sheetCard(d) {
 }
 
 function renderSheet() {
-  const [displays, apps] = sheetCards();
+  const [displays, phones, apps] = sheetCards();
   const searching = sheet.query.trim() !== "";
   const body = $("sheet-body");
   const scroll = body.scrollTop;
@@ -1093,11 +1111,13 @@ function renderSheet() {
   const noApps = state.permissions.screen === "granted"
     ? "No applications with open windows."
     : "Allow Screen Recording to see open applications.";
-  if (searching && !displays.length && !apps.length) {
+  if (searching && !displays.length && !phones.length && !apps.length) {
     body.innerHTML = `<div class="sheet-note"><strong>No matches</strong><span>An app has to be open to show up here.</span></div>`;
   } else {
     body.innerHTML = (displays.length || !searching ? section("Displays", displays, "No displays found.") : "")
-      + (apps.length || !searching ? section("Applications", apps, noApps) : "");
+      + (phones.length ? section("iPhone and iPad", phones) : "")
+      + (apps.length || !searching ? section("Applications", apps, noApps) : "")
+      + (phones.length || searching ? "" : section("iPhone and iPad", [], "Plug one in with a cable, unlock it and tap Trust."));
   }
   body.scrollTop = scroll;
   const n = sheet.picked.length;
@@ -1130,7 +1150,7 @@ async function loadThumbnails() {
   try {
     for (;;) {
       if ($("screen-sheet").hidden) break;
-      const next = sheetCards().flat().find((d) => !(d.id in sheet.thumbs));
+      const next = sheetCards().flat().find((d) => !d.phone && !(d.id in sheet.thumbs));
       if (!next) break;
       const url = await invoke("screen_thumbnail", { id: next.id }).catch(() => null);
       sheet.thumbs[next.id] = url;

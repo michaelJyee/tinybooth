@@ -8,6 +8,8 @@
 //!   crash loses at most a few seconds.
 //! * **Screens**: ScreenCaptureKit with `SCRecordingOutput` (macOS 15+),
 //!   also hardware-encoded straight to `.mov`.
+//! * **iPhones and iPads** plugged in with a cable: their screen, through
+//!   AVFoundation like a camera.
 //! * **Permissions**: camera / microphone via `AVCaptureDevice`, screen via
 //!   CoreGraphics.
 //!
@@ -30,6 +32,8 @@ mod camera;
 #[cfg(target_os = "macos")]
 pub mod permissions;
 #[cfg(target_os = "macos")]
+mod phone;
+#[cfg(target_os = "macos")]
 pub mod runloop;
 #[cfg(target_os = "macos")]
 mod screen;
@@ -43,7 +47,7 @@ pub use backend::MacBackend;
 mod backend {
     use tinybooth_core::{Backend, DeviceInfo, DeviceKind, Permission, RecordContext, Result, Source};
 
-    use crate::{camera, permissions, screen};
+    use crate::{camera, permissions, phone, screen};
 
     /// Cameras and screens on macOS. Microphones are handled by
     /// `tinybooth-audio`.
@@ -64,6 +68,7 @@ mod backend {
         fn devices(&self) -> Result<Vec<DeviceInfo>> {
             let mut devices = camera::list();
             devices.extend(screen::list());
+            devices.extend(phone::list());
             devices.extend(screen::list_apps());
             Ok(devices)
         }
@@ -71,6 +76,7 @@ mod backend {
         fn open(&self, device: &DeviceInfo, ctx: &RecordContext) -> Result<Box<dyn Source>> {
             match device.kind {
                 DeviceKind::Camera => camera::open(device, ctx),
+                DeviceKind::Screen if device.is_phone() => phone::open(device, ctx),
                 DeviceKind::Screen => screen::open(device, ctx),
                 DeviceKind::Microphone => Err(tinybooth_core::Error::Backend(
                     "microphones are recorded by the audio backend".into(),

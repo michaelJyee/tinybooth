@@ -424,7 +424,7 @@ fn needs_permission(device: &DeviceInfo) -> Vec<DeviceKind> {
     if device.kind == DeviceKind::Camera && device.records_audio() {
         vec![device.kind, DeviceKind::Microphone]
     } else {
-        vec![device.kind]
+        vec![device.permission_kind()]
     }
 }
 
@@ -571,6 +571,15 @@ mod tests {
             };
             assert_eq!(needs_permission(d), expected);
         }
+    }
+
+    #[test]
+    fn a_phones_screen_needs_the_camera_permission() {
+        let phone = DeviceInfo::new("phone:abc", DeviceKind::Screen, "iPhone");
+        assert!(phone.is_phone());
+        assert_eq!(needs_permission(&phone), [DeviceKind::Camera]);
+        let display = DeviceInfo::new("69733378", DeviceKind::Screen, "Built-in Display");
+        assert_eq!(needs_permission(&display), [DeviceKind::Screen]);
     }
 
     #[test]

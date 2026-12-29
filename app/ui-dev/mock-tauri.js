@@ -14,6 +14,7 @@
 //   #record                         start recording right after loading
 //   #fast=20                        recordings run 20 times as fast (to fill the tracks)
 //   #saved                          record ~4 s, then stop (shows the result)
+//   #phone                          an iPhone is plugged in
 //   #intro                          play the intro (#intro=1200: stand still at 1.2 s)
 //   #dark                           switch to dark mode
 //   #failed                         with #saved: one track failed
@@ -46,8 +47,10 @@
     ["app:us.zoom.xos", "screen", 10, "zoom.us", "2 windows", "zoom.us"],
     ["win:us.zoom.xos:41", "screen", 11, "zoom.us \u2014 Meeting", "1600×1000", "zoom.us", "Meeting"],
     ["win:us.zoom.xos:42", "screen", 12, "zoom.us \u2014 Chat", "420×700", "zoom.us", "Chat"],
+    ...(opts.has("phone") ? [["phone:fake", "screen", 13, "My iPhone", "Plugged in"]] : []),
   ].map(([id, kind, index, name, detail, app = null, window = null]) => ({
     id, kind, name, detail, app, window,
+    phone: id.startsWith("phone:"),
     has_audio: id === "fake-cam-1" || kind === "screen",
     modes: kind !== "camera" ? [] : [
       [3840, 2160, [30, 25, 24]], [1920, 1440, [30]], [1920, 1080, [60, 30, 25, 24]],

@@ -26,6 +26,8 @@ pub struct DeviceView {
     pub modes: Vec<VideoMode>,
     /// Screens: the application this records (its front window, or `window`).
     pub app: Option<String>,
+    /// Screens: a plugged-in iPhone or iPad.
+    pub phone: bool,
     /// Screens: the title of the one window this records.
     pub window: Option<String>,
 }
@@ -41,6 +43,7 @@ impl From<&DeviceInfo> for DeviceView {
             has_audio: d.can_record_audio(),
             modes: d.modes.clone(),
             app: d.app.clone(),
+            phone: d.is_phone(),
             window: d.window.clone(),
         }
     }

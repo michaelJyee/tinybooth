@@ -296,6 +296,8 @@ buffers to a channel. See
   delivers a tiny 320-pixel copy of every frame for health and previews.
   Rust never touches full-size frames, which is why three cameras cost
   almost no CPU.
+- [`phone.rs`](../crates/macos/src/phone.rs): the screen of a plugged-in
+  iPhone or iPad, listed as a screen but recorded like a camera.
 - [`screen.rs`](../crates/macos/src/screen.rs): ScreenCaptureKit's
   `SCStream` + `SCRecordingOutput`, also writing `.mov` directly. Switching a
   screen on only checks it can be captured; the stream is built when

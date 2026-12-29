@@ -54,6 +54,7 @@ use tinybooth_core::{
 };
 
 use crate::actor::{self, Capture};
+use crate::phone::PhoneScreen;
 use crate::util::{RecState, describe};
 
 /// How long to wait for a camera to deliver its first recorded frame.
@@ -258,10 +259,11 @@ pub fn open(device: &DeviceInfo, ctx: &RecordContext) -> Result<Box<dyn Source>>
 }
 
 /// What the video-frame delegate updates for every frame (on macOS's queue).
-struct Feed {
+pub(crate) struct Feed {
     health: HealthMeter,
     preview: PreviewSlot,
     recording: AtomicBool,
+    seen: AtomicBool,
     inner: Mutex<FeedInner>,
 }
 
@@ -277,6 +279,7 @@ impl Feed {
             health,
             preview,
             recording: AtomicBool::new(false),
+            seen: AtomicBool::new(false),
             inner: Mutex::new(FeedInner {
                 gaps: GapDetector::new(Duration::ZERO),
                 frame: Duration::ZERO,
@@ -285,6 +288,22 @@ impl Feed {
         };
         feed.set_fps(DEFAULT_FPS);
         feed
+    }
+
+    /// For a source that sends frames when it likes, at most `max_fps`: gaps
+    /// between them are normal, not lost video.
+    pub(crate) fn uneven(health: HealthMeter, preview: PreviewSlot, max_fps: f32) -> Self {
+        let feed = Feed::new(health, preview);
+        feed.health.set_max_rate(max_fps);
+        let mut inner = feed.inner.lock().unwrap_or_else(|p| p.into_inner());
+        inner.gaps = GapDetector::new(Duration::from_secs(u64::from(u32::MAX)));
+        drop(inner);
+        feed
+    }
+
+    /// Has any frame arrived yet?
+    pub(crate) fn has_frames(&self) -> bool {
+        self.seen.load(Ordering::Relaxed)
     }
 
     fn set_fps(&self, fps: f64) {
@@ -305,6 +324,7 @@ impl Feed {
     /// too late for the preview). Returns true if a preview should be made.
     fn frame(&self, pts: Option<Duration>, dropped: bool) -> bool {
         self.health.frames(1);
+        self.seen.store(true, Ordering::Relaxed);
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(pts) = pts {
             let frame = inner.frame;
@@ -373,7 +393,7 @@ define_class!(
     #[unsafe(super(NSObject))]
     #[name = "TinyboothVideoFrameDelegate"]
     #[ivars = Arc<Feed>]
-    struct VideoFrameDelegate;
+    pub(crate) struct VideoFrameDelegate;
 
     unsafe impl NSObjectProtocol for VideoFrameDelegate {}
 
@@ -394,7 +414,7 @@ define_class!(
 );
 
 impl VideoFrameDelegate {
-    fn new(feed: Arc<Feed>) -> Retained<Self> {
+    pub(crate) fn new(feed: Arc<Feed>) -> Retained<Self> {
         let this = Self::alloc().set_ivars(feed);
         // SAFETY: NSObject's init is always safe to call on a fresh allocation.
         unsafe { msg_send![super(this), init] }
@@ -406,7 +426,7 @@ define_class!(
     #[unsafe(super(NSObject))]
     #[name = "TinyboothFileRecordingDelegate"]
     #[ivars = Arc<RecState>]
-    struct FileRecordingDelegate;
+    pub(crate) struct FileRecordingDelegate;
 
     unsafe impl NSObjectProtocol for FileRecordingDelegate {}
 
@@ -459,23 +479,26 @@ fn finished_successfully(error: &NSError) -> bool {
     }
 }
 
-struct CameraCapture {
-    device: DeviceInfo,
-    clock: SharedClock,
-    session: Retained<AVCaptureSession>,
-    output: Retained<AVCaptureMovieFileOutput>,
-    feed: Arc<Feed>,
+/// A running camera, or the screen of a plugged-in phone (see [`crate::phone`]).
+pub(crate) struct CameraCapture {
+    pub(crate) device: DeviceInfo,
+    pub(crate) clock: SharedClock,
+    pub(crate) session: Retained<AVCaptureSession>,
+    pub(crate) output: Retained<AVCaptureMovieFileOutput>,
+    pub(crate) feed: Arc<Feed>,
+    pub(crate) frames: Retained<AVCaptureVideoDataOutput>,
     // Kept alive while the session runs.
-    _frames: Retained<AVCaptureVideoDataOutput>,
-    _frame_delegate: Retained<VideoFrameDelegate>,
-    _queue: DispatchRetained<DispatchQueue>,
+    pub(crate) _frame_delegate: Retained<VideoFrameDelegate>,
+    pub(crate) _queue: DispatchRetained<DispatchQueue>,
     /// The recording in progress, if any.
-    take: Option<(Retained<FileRecordingDelegate>, Arc<RecState>)>,
-    resolution: String,
+    pub(crate) take: Option<(Retained<FileRecordingDelegate>, Arc<RecState>)>,
+    pub(crate) resolution: String,
+    /// Phones only.
+    pub(crate) phone: Option<PhoneScreen>,
 }
 
 /// Settings asking for small BGRA frames, `width` wide.
-fn small_bgra_settings(width: u32, height: u32) -> Retained<NSDictionary<NSString, AnyObject>> {
+pub(crate) fn small_bgra_settings(width: u32, height: u32) -> Retained<NSDictionary<NSString, AnyObject>> {
     let keys = [
         NSString::from_str("PixelFormatType"), // kCVPixelBufferPixelFormatTypeKey
         NSString::from_str("Width"),           // kCVPixelBufferWidthKey
@@ -591,10 +614,11 @@ impl CameraCapture {
                 session,
                 output,
                 feed,
-                _frames: frames,
+                frames,
                 _frame_delegate: frame_delegate,
                 _queue: queue,
                 take: None,
+                phone: None,
             })
         }
     }
@@ -650,6 +674,10 @@ impl Capture for CameraCapture {
     }
 
     fn tick(&mut self) {
+        // Not while recording: changing an output could disturb the file.
+        if self.take.is_none() {
+            self.follow_rotation();
+        }
         // SAFETY: as above.
         unsafe {
             if !self.session.isRunning() {

@@ -868,6 +868,8 @@ body.busy .record-glyph { opacity: 0.6; }
   background: var(--meter-off);
 }
 .sheet-thumb img { display: block; width: 100%; height: 100%; object-fit: contain; }
+/* A phone: a drawing instead of a picture. */
+.sheet-thumb svg { display: block; width: 56px; height: 100%; margin: 0 auto; fill: none; stroke: var(--muted); stroke-width: 0.7; stroke-linecap: round; }
 .sheet-thumb.waiting { animation: pulse 1.6s ease-in-out infinite; }
 .sheet-card-foot { height: 52px; padding: 0 12px; display: flex; align-items: center; gap: 10px; }
 .sheet-letter {

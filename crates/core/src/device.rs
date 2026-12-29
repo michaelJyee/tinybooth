@@ -73,6 +73,9 @@ impl fmt::Display for DeviceKind {
     }
 }
 
+/// Start of the ids of plugged-in iPhones' and iPads' screens.
+pub const PHONE_ID_PREFIX: &str = "phone:";
+
 /// One device that can be recorded.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceInfo {
@@ -174,6 +177,21 @@ impl DeviceInfo {
             video_mode: None,
             app: None,
             window: None,
+        }
+    }
+
+    /// Is this the screen of a plugged-in iPhone or iPad?
+    pub fn is_phone(&self) -> bool {
+        self.kind == DeviceKind::Screen && self.id.starts_with(PHONE_ID_PREFIX)
+    }
+
+    /// The kind whose permission is needed to open this device. macOS treats
+    /// a phone's screen as a camera.
+    pub fn permission_kind(&self) -> DeviceKind {
+        if self.is_phone() {
+            DeviceKind::Camera
+        } else {
+            self.kind
         }
     }
 

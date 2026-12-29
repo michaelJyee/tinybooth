@@ -59,9 +59,26 @@ and uninstalling, or download the zip from
   session.json        ← when each track started, to line them up
 ```
 
+### Record your iPhone or iPad
+
+Record the phone's own screen, with nothing to install on it:
+
+1. Plug it into your Mac with a cable, unlock it, and tap **Trust** if it asks.
+2. In Tinybooth, click **Add Screen** and pick it under **iPhone and iPad**.
+   macOS asks for *camera* permission: that's how it treats a phone's screen.
+3. Give it about five seconds to connect. Tick **Record audio from…** if you
+   want its sound too, then press record.
+
+Hold the phone the way you want it (upright or sideways) before you start.
+Not showing up? See the [guide](docs/GUIDE.md#using-the-app).
+
+> New since 0.3.1: until the next release, [build it yourself](#build-it-yourself)
+> to use this.
+
 ## Features
 
-- **Screens, apps or single windows**, each recorded to its own file.
+- **Screens, apps, single windows or a plugged-in iPhone**, each recorded to
+  its own file, with its sound if you like.
 - **Profiles** remember your inputs, their names and where recordings go.
 - **A health light for every input** shows trouble while you can still fix it.
 - **Easy to sync.** Every track is timed against one shared clock.

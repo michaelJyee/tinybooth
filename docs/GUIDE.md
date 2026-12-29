@@ -102,6 +102,18 @@ application's sound into its video file, and nothing else's. For a whole
 display it says **Record this Mac's audio** and records what all applications
 play. It's off by default, and Tinybooth's own sounds are never recorded.
 
+**iPhone and iPad screens.** Plug the phone into your Mac with a cable,
+unlock it and tap **Trust** if it asks. It then shows up under **Add Screen**.
+Nothing has to be installed on it. It records the phone's own screen at full
+resolution, and its sound if you tick the box. Good to know:
+
+- It uses the **Camera** permission, not the screen recording one.
+- Switching it on takes about five seconds, and its file starts a second or
+  two after the others (`session.json` has the exact time).
+- Hold the phone the way you want it before you record: turning it
+  while recording hasn't been tested.
+- Not listed? Unlock the phone, plug it in again, and give it ten seconds.
+
 ### Profiles
 
 Everything you set up belongs to the current **profile**, shown at the top
