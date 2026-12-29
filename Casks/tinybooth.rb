@@ -1,6 +1,6 @@
 cask "tinybooth" do
-  version "0.3.1"
-  sha256 "eeaf49cff29d4056913535eb7b34adbe19376f05fd21f8c99b75e9638174f372"
+  version "0.3.2"
+  sha256 "eb8ad027b386cbf5716ef48ac14375613a1906aca4cb7caefb42d322bb8b3098"
 
   url "https://github.com/michaelJyee/tinybooth/releases/download/v#{version}/Tinybooth-#{version}-macos-arm64.zip"
   name "Tinybooth"
