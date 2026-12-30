@@ -4332,7 +4332,7 @@ dependencies = [
 
 [[package]]
 name = "tinybooth-app"
-version = "0.3.4"
+version = "0.4.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -4354,7 +4354,7 @@ dependencies = [
 
 [[package]]
 name = "tinybooth-audio"
-version = "0.3.4"
+version = "0.4.0"
 dependencies = [
  "cpal",
  "hound",
@@ -4364,7 +4364,7 @@ dependencies = [
 
 [[package]]
 name = "tinybooth-cli"
-version = "0.3.4"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "assert_cmd",
@@ -4380,7 +4380,7 @@ dependencies = [
 
 [[package]]
 name = "tinybooth-core"
-version = "0.3.4"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "jpeg-encoder",
@@ -4392,7 +4392,7 @@ dependencies = [
 
 [[package]]
 name = "tinybooth-macos"
-version = "0.3.4"
+version = "0.4.0"
 dependencies = [
  "block2",
  "dispatch2",
@@ -4410,7 +4410,7 @@ dependencies = [
 
 [[package]]
 name = "tinybooth-platform"
-version = "0.3.4"
+version = "0.4.0"
 dependencies = [
  "tinybooth-audio",
  "tinybooth-core",
