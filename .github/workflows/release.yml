@@ -19,7 +19,13 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  tests:
+    uses: ./.github/workflows/tests.yml
+    permissions:
+      contents: read
+
   release:
+    needs: tests # no release if they fail
     name: Build and release (macOS, Apple Silicon)
     runs-on: macos-latest
     timeout-minutes: 60

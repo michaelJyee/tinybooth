@@ -4,9 +4,10 @@ Common tasks have `make` shortcuts. Run `make` on its own to list them all:
 
 ```sh
 make app-fake     # run the app with pretend devices
-make test         # every test, no hardware needed (≈110 tests)
+make test         # the Rust tests, no hardware needed (≈220 tests)
+make test-ui      # the window and the phone remote, in a browser (needs Node.js)
 make test-hw      # the tests that talk to real cameras and mics
-make check        # format check, lint and all tests (run before pushing)
+make check        # format check, lint and the Rust tests (run before pushing)
 make bundle       # build Tinybooth.app and a .dmg
 make install-app  # …and copy Tinybooth.app into /Applications
 ```
@@ -17,6 +18,14 @@ The plain `cargo` equivalents are `cargo test --workspace`, `cargo clippy
 - **Fake devices.** `TINYBOOTH_FAKE=1 cargo run -p tinybooth-app` (or
   `-p tinybooth-cli`) uses pretend cameras and microphones. You can try
   everything without permissions or hardware.
+- **Tests on GitHub.** Every push to `master` and every pull request runs
+  `make check` and `make test-ui` on a Mac (`.github/workflows/tests.yml`), and
+  a release is only built if they pass. GitHub's Macs have no camera, so before
+  a release also run `make test-hw`, record a few minutes with real devices,
+  unplug one while recording, and try the phone remote with an iPhone.
+- **Browser tests** are in `app/ui-tests`. The window runs with the pretend
+  Rust side of the UI preview (`app/ui-dev/mock-tauri.js`), and the phone's page
+  with a pretend Mac.
 - **UI without Rust.** `tools/preview-ui.sh` builds a browser-only preview of
   the app's interface with fake devices. Open the printed file in any browser.
 - **README screenshots.** `tools/make-screenshots.sh` remakes them from that

@@ -64,6 +64,11 @@ smoke: ## Record the screen for 3 s and print the result (needs screen permissio
 	$(CARGO) run -q -p tinybooth-cli -- record screen -d 3s -o target/smoke
 	@cat target/smoke/*/session.json
 
+.PHONY: test-ui
+test-ui: ## Test the window and the phone remote in a browser (needs Node.js)
+	@command -v npm >/dev/null || { echo "Node.js is missing: install it from https://nodejs.org"; exit 1; }
+	cd app/ui-tests && npm ci --silent && npx playwright install webkit && npx playwright test
+
 ##@ Quality
 
 .PHONY: fmt
@@ -79,7 +84,7 @@ lint: ## Run clippy with warnings as errors
 	$(CARGO) clippy --workspace --all-targets -- -D warnings
 
 .PHONY: check
-check: fmt-check lint test ## Format check, lint and all tests (run before pushing)
+check: fmt-check lint test ## Format check, lint and all Rust tests (run before pushing)
 
 .PHONY: docs
 docs: ## Build and open the API documentation

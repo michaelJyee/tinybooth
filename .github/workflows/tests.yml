@@ -1,0 +1,53 @@
+name: Tests
+
+# Runs on every push to master and every pull request, and before a release.
+# No cameras or microphones needed: the tests use pretend ones.
+# The same on your own Mac: `make check` and `make test-ui`.
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+  workflow_call: # from release.yml
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    name: Format, lint and Rust tests
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: make fmt-check
+      - run: make lint
+      - run: make test
+
+  ui:
+    name: Window and phone remote
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: app/ui-tests/package-lock.json
+      - run: make test-ui
+      - name: Keep screenshots and traces of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: failed-ui-tests
+          path: target/ui-tests
+          if-no-files-found: ignore
