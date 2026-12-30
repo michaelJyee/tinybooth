@@ -93,10 +93,6 @@ The phone warns you if an input has trouble, tells you when your files are
 saved, and never pretends to know more than it does: if it loses the Wi-Fi, your
 Mac simply keeps recording.
 
-<p align="center">
-  <img src="docs/images/phone-states.png" width="720" alt="The phone while recording, with a warning that the guest's mic is dropping audio; after a take, with 4 files saved; and out of reach of the Mac, saying that a recording would still be going">
-</p>
-
 It's a page served by your own Mac, so nothing goes through the internet, and
 your recordings can't be reached from it. Safari says "Not Secure"; the
 [guide](docs/GUIDE.md#phone-remote) explains why, and what to do if it can't

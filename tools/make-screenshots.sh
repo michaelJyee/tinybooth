@@ -94,24 +94,13 @@ cp "$root"/app/remote/* "$root/app/ui/icon.svg" "$work/remote/"
 echo '*, *::before { transition: none !important; animation: none !important; }' >> "$work/remote/remote.css"
 cat > "$work/remote/mac.js" <<'JS'
 { // a block, to keep these names apart from the page's own
-const state = location.search.slice(1); // of the page
 const input = (kind, name, bits) => ({ kind, name, available: true, health: "good", problem: null,
   rate: kind === "camera" ? 30 : 48000, bits_per_second: bits });
 const inputs = [input("camera", "Host camera", 24e6), input("camera", "Guest camera", 22e6),
   input("microphone", "Host mic", 1536e3), input("microphone", "Guest mic", 1536e3)];
-if (state === "problem") Object.assign(inputs[3], { health: "dropping", problem: "data lost" });
 const recording = { phase: "recording", take: 1, elapsed_ms: 767300, profile: "Podcast", last: null, inputs };
 const idle = { ...recording, phase: "idle", take: 0, elapsed_ms: null };
-const saved = { ...idle, take: 1, last: { started: true, duration_ms: 767300, files: 4, failed: 0, lossy: false, error: null } };
-let asked = 0;
-window.fetch = async () => {
-  const first = asked++ === 0; // "saved" and "lost" only show after a recording
-  if (state === "lost" && !first) throw new TypeError("out of reach");
-  return new Response(JSON.stringify(state === "ready" ? idle : state === "saved" && !first ? saved : recording));
-};
-// "Saved" goes away after a few seconds: not here.
-const later = window.setTimeout;
-window.setTimeout = (run, ms) => (ms === 8000 ? 0 : later(run, ms));
+window.fetch = async () => new Response(JSON.stringify(location.search === "?recording" ? recording : idle));
 }
 JS
 sed 's|<script src="remote.js">|<script src="mac.js"></script><script src="remote.js">|' \
@@ -140,16 +129,4 @@ cat > "$work/phone-remote.html" <<HTML
 HTML
 render phone-remote 1440 800
 
-# What else the phone can show.
-cat > "$work/phone-states.html" <<'HTML'
-<!doctype html>
-<link rel="stylesheet" href="window.css">
-<link rel="stylesheet" href="phones.css">
-<div class="stage">
-  <div class="phone" style="left:60px"><iframe src="remote/index.html?problem#key"></iframe></div>
-  <div class="phone" style="left:425px"><iframe src="remote/index.html?saved#key"></iframe></div>
-  <div class="phone" style="left:790px"><iframe src="remote/index.html?lost#key"></iframe></div>
-</div>
-HTML
-render phone-states 1180 800
 echo "made screenshots in docs/images"
