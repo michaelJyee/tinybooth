@@ -11,7 +11,8 @@
 //   #add                            open the "Add Camera" menu
 //   #noperm                         macOS hasn't allowed screen recording
 //   #sizes                          a "Tutorial" profile with a wide and a tall window
-//                                   (for the README picture)
+//                                   (for the README picture); #sizes=own: only Safari,
+//                                   with no size chosen yet
 //   #noresize                       the user said no to resizing windows (the button
 //                                   "Allow access…" allows it)
 //   #bars                           windows can't take the size chosen for them
@@ -128,6 +129,9 @@
         input("app:com.apple.Safari", "Phone version", { size: { width: 1080, height: 1920 } }),
       ],
     };
+    if (opts.get("sizes") === "own") {
+      profiles.Tutorial.inputs = [input("fake-mic-0", "Voice"), input("app:com.apple.Safari", "Web page")];
+    }
     active = "Tutorial";
   }
   const slugify = (name) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "device";
@@ -238,7 +242,7 @@
     on: true,
     url: "http://192.168.1.23:8466/#0123456789abcdef0123456789abcdef",
     qr: qrRows,
-    connected: opts.get("remote") === "connected",
+    connected: opts.get("remote") === "connected" || !!window.mockPhone,
   } : { on: false, url: null, qr: null, connected: false });
 
   const commands = {

@@ -1,6 +1,6 @@
 // Drawn pictures for the UI preview's pretend cameras and screens: people at
 // their microphones, slides, notes, a web page, a video call. Each is an SVG,
-// 320×180. Used by mock-tauri.js.
+// 320×180 unless the window or phone has another shape. Used by mock-tauri.js.
 "use strict";
 window.previewScene = (() => {
   const rect = (x, y, w, h, fill, r = 0, extra = "") =>
@@ -140,16 +140,25 @@ window.previewScene = (() => {
     ${rect(100, 163, 120, 14, "#fff", 5, 'opacity=".4"')}
     ${["#4d82e6", "#ffb454", "#32b45a", "#e5484d", "#8e6bd8", "#f2f2f4"].map((c, i) => rect(106 + i * 18.5, 165, 10, 10, c, 3)).join("")}`;
 
+  // An iPhone's Home Screen.
+  const phone = (w, h) => `<defs><linearGradient id="p" x2="0" y2="1"><stop stop-color="#5a8fd6"/><stop offset="1" stop-color="#e79a7c"/></linearGradient></defs>
+    ${rect(0, 0, w, h, "url(#p)")}${text(14, 18, 9, "#fff", "9:41", 700)}${rect(w - 30, 11, 16, 8, "#fff", 2)}
+    ${Array.from({ length: 20 }, (_, i) => rect(13 + (i % 4) * 33, 36 + Math.floor(i / 4) * 40, 23, 23,
+      ["#4d82e6", "#ffb454", "#32b45a", "#e5484d", "#8e6bd8", "#f2f2f4", "#2b2f38"][(i * 3) % 7], 6)).join("")}
+    ${rect(6, h - 44, w - 12, 38, "#fff", 12, 'opacity=".4"')}
+    ${["#32b45a", "#1e88e5", "#f2f2f4", "#e5484d"].map((c, i) => rect(13 + i * 33, h - 37, 23, 23, c, 6)).join("")}`;
+
   return (device) => {
     const t = Date.now() / 1000;
     const app = device.app;
     const index = Number(device.label.replace(/\D/g, "")); // "cam1" → 1
-    const tall = app === "Safari" && device.size && device.size.height > device.size.width;
-    const [w, h] = tall ? [180, 320] : [320, 180];
-    const picture = tall ? safariTall(w, h)
+    // A web page is laid out for its window: as many pixels, in that shape.
+    const shape = app === "Safari" && device.size ? device.size.width / device.size.height : 320 / 180;
+    const [w, h] = device.phone ? [148, 320] : [Math.round(Math.sqrt(57600 * shape)), Math.round(Math.sqrt(57600 / shape))];
+    const picture = device.phone ? phone(w, h)
       : app === "Keynote" ? keynote(0, 0, 320, 180)
       : app === "Notes" ? notes(0, 0, 320, 180)
-      : app === "Safari" ? safari(0, 0, 320, 180)
+      : app === "Safari" ? (h > 220 ? safariTall : (...size) => safari(0, 0, ...size))(w, h)
       : app === "zoom.us" ? call(t)
       : device.kind === "screen"
         ? (index % 2 === 0 ? desktop(keynote(42, 18, 236, 138), "#3d5a98", "#8d5fa8")

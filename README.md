@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/recording.png" alt="Tinybooth recording two cameras, two microphones and a screen, next to the folder of separate files it makes">
+  <img src="docs/images/recording.gif" alt="Animation: pressing Record in Tinybooth starts two cameras, two microphones and a screen. Their tracks fill up while a separate file for each appears in the recording's folder. Pressing Stop shows that all five were saved">
 </p>
 
 A free, open-source recorder for podcasts, interviews and screen tutorials.
@@ -70,7 +70,7 @@ and Reels, square or 4:3. Tinybooth resizes the real window to that shape, so
 the video has no black bars. macOS asks once per app.
 
 <p align="center">
-  <img src="docs/images/window-size.png" width="600" alt="Two applications switched on: Keynote recorded at 1920×1080 and Safari, in a tall window, at 1080×1920">
+  <img src="docs/images/window-size.gif" alt="Animation: choosing 1920×1080, 1080×1080 and then 1080×1920 for Safari in Tinybooth. Each time, the Safari window changes to that shape">
 </p>
 
 Some apps, such as Zoom and Slack, can't be resized automatically. Tinybooth
@@ -99,7 +99,7 @@ Start and stop from across the room, with no app to install:
 3. Tap **Record**. To stop, hold **Stop** for a moment.
 
 <p align="center">
-  <img src="docs/images/phone-remote.png" alt="The Phone remote window on the Mac with a QR code to scan, next to the page it opens on a phone: ready to record, then recording with the time, every input's health and a Stop button">
+  <img src="docs/images/phone-remote.gif" alt="Animation: a phone scans the QR code in the Phone remote window on the Mac, and the code turns green. Tapping Record on the phone starts recording on the Mac. Holding Stop ends it, and both show that five files were saved">
 </p>
 
 The phone warns you if an input has trouble, tells you when your files are
@@ -127,7 +127,7 @@ connect.
 - **A command line too:** `tinybooth record cam mic`.
 
 <p align="center">
-  <img src="docs/images/add-screen.png" width="600" alt="The Add screen capture dialog: displays, a plugged-in iPhone and iPad, and applications, with an external display, the iPhone and Safari selected">
+  <img src="docs/images/add-screen.gif" width="600" alt="Animation: in the Add screen capture dialog, an external display, a plugged-in iPhone and Safari are ticked, then added to the profile together">
 </p>
 
 ## Learn more
