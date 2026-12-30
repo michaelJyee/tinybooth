@@ -16,6 +16,11 @@
   --bar: #34507f;
   --mark: #f0a92b;
   --rec: #d42c20;
+  /* The phone remote's window */
+  --button: #ececef;
+  --link: #2b5cb8;
+  --done: #2b5cb8;
+  --ok-soft: #e6f5ea;
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
   --radius: 12px;
   color-scheme: light;
@@ -41,6 +46,10 @@
     --bar: #86aaf0;
     --mark: #f0a92b;
     --rec: #d8372a;
+    --button: #313136;
+    --link: #86aaf0;
+    --done: #3a6cc9;
+    --ok-soft: #17301d;
     --shadow: none;
     color-scheme: dark;
   }
@@ -62,6 +71,10 @@
   --bar: #86aaf0;
   --mark: #f0a92b;
   --rec: #d8372a;
+  --button: #313136;
+  --link: #86aaf0;
+  --done: #3a6cc9;
+  --ok-soft: #17301d;
   --shadow: none;
   color-scheme: dark;
 }
@@ -965,6 +978,104 @@ body.busy .record-glyph { opacity: 0.6; }
 .sheet-icon { flex: none; width: 28px; height: 28px; object-fit: contain; }
 .sheet-display { display: grid; place-items: center; }
 .sheet-display svg { width: 16px; height: 16px; fill: none; stroke: #fff; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Phone remote ------------------------------------------------------------ */
+.remote-button {
+  flex: none;
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 12px;
+}
+.remote-button:hover { border-color: var(--muted); }
+.remote-dot { display: none; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+.remote-button.on .remote-dot { display: block; }
+.remote-button.connected .remote-dot { background: var(--ok); }
+.remote {
+  width: 100%;
+  max-width: 440px;
+  max-height: 100%;
+  overflow-y: auto;
+  padding: 24px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--line), 0 24px 64px rgba(0, 0, 0, 0.35);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  text-align: center;
+}
+.remote > * { flex: none; }
+.remote h2 { margin: 0; font-size: 20px; line-height: 26px; font-weight: 600; }
+.remote p { margin: 4px 0 0; font-size: 14px; line-height: 20px; color: var(--muted); text-wrap: balance; }
+/* White in dark mode too: many scanners can't read light-on-dark codes. */
+.remote-code { display: block; box-sizing: content-box; width: 264px; height: 264px; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
+.remote-status {
+  min-height: 38px;
+  padding: 0 16px;
+  border-radius: 19px;
+  background: var(--button);
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.remote-status svg { flex: none; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.remote-spinner { width: 16px; height: 16px; stroke: currentColor; stroke-width: 3; animation: remote-spin 1s linear infinite; }
+.remote-spinner circle { stroke: var(--line); }
+@keyframes remote-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .remote-spinner { animation: none; } }
+.remote-check { display: none; width: 18px; height: 18px; stroke: var(--surface); stroke-width: 1.8; }
+.remote-check circle { fill: var(--ok); stroke: none; }
+.remote-status.connected { background: var(--ok-soft); }
+.remote-status.connected .remote-check { display: block; }
+.remote-status.connected .remote-spinner, .remote-status.offline .remote-spinner { display: none; }
+.remote-address {
+  width: 100%;
+  height: 40px;
+  padding: 0 4px 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+#remote-url {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  -webkit-user-select: text;
+  user-select: text;
+}
+#remote-copy { height: 32px; padding: 0 12px; border-radius: 6px; background: var(--button); font-weight: 500; }
+.remote-help { line-height: 18px; color: var(--link); text-decoration: underline; text-underline-offset: 3px; text-wrap: balance; }
+.remote-tips { align-self: stretch; margin: -6px 0 0; padding-left: 18px; text-align: left; line-height: 18px; color: var(--muted); }
+.remote-foot { align-self: stretch; display: flex; justify-content: space-between; gap: 8px; }
+.remote-foot button { height: 34px; padding: 0 14px; border-radius: 8px; background: var(--button); font-weight: 500; }
+.remote-foot .remote-done { padding: 0 18px; background: var(--done); color: #fff; font-weight: 600; }
+.remote button:focus-visible { outline: 3px solid var(--select); outline-offset: 2px; }
+/* Small windows: everything still fits, down to 360 by 460. */
+#remote { padding: 10px; }
+@media (max-width: 440px), (max-height: 640px) {
+  .remote { max-width: 340px; padding: 14px; gap: 9px; }
+  .remote h2 { font-size: 17px; line-height: 22px; }
+  .remote p { font-size: 13px; line-height: 17px; }
+  .remote-code { width: 156px; height: 156px; }
+  .remote-status { min-height: 30px; }
+  .remote-address { height: 34px; }
+  #remote-copy { height: 26px; }
+  .remote-foot button { height: 30px; }
+}
 
 /* After recording: the take's files ---------------------------------------- */
 .result { max-width: 560px; height: auto; max-height: 100%; }

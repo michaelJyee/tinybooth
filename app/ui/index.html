@@ -118,6 +118,37 @@
     </div>
   </div>
 
+  <!-- "Phone remote": a QR code to record from a phone on the same Wi-Fi. -->
+  <div class="sheet-backdrop" id="remote" hidden>
+    <div class="remote" role="dialog" aria-modal="true" aria-labelledby="remote-title">
+      <div>
+        <h2 id="remote-title">Phone remote</h2>
+        <p>Scan with your iPhone’s camera. Both devices need to be on the same Wi-Fi.</p>
+      </div>
+      <canvas class="remote-code" id="remote-code" role="img" aria-label="QR code for the phone remote"></canvas>
+      <div class="remote-status" id="remote-status" role="status">
+        <svg class="remote-spinner" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M12 2.5a9.5 9.5 0 0 1 9.5 9.5"/></svg>
+        <svg class="remote-check" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="8"/><path d="M4.6 8.3 7 10.7l4.5-5"/></svg>
+        <span id="remote-status-text"></span>
+      </div>
+      <div class="remote-address" id="remote-address">
+        <span id="remote-url"></span>
+        <button id="remote-copy" aria-label="Copy address">Copy</button>
+      </div>
+      <button class="remote-help" id="remote-help" aria-expanded="false" aria-controls="remote-tips">Not working? Guest and office Wi-Fi often block this.</button>
+      <ul class="remote-tips" id="remote-tips" hidden>
+        <li>Put both devices on the same Wi-Fi, with any VPN off.</li>
+        <li>On guest or office Wi-Fi, try another network.</li>
+        <li>If macOS asks about incoming connections, choose Allow.</li>
+        <li>Safari may say “Not Secure”. That’s expected: the page comes straight from your Mac.</li>
+      </ul>
+      <div class="remote-foot">
+        <button id="remote-off">Turn off remote</button>
+        <button class="remote-done" id="remote-done">Done</button>
+      </div>
+    </div>
+  </div>
+
   <!-- A small dialog for typing a name or confirming (the web view has no prompt()). -->
   <div class="backdrop" id="dialog" hidden>
     <form class="dialog" id="dialog-form" method="dialog">
@@ -146,8 +177,12 @@
       <span class="record-label" id="record-label">Record</span>
     </button>
     <div class="dock-sub" id="dock-sub" data-tauri-drag-region>Turn on an input to record</div>
+    <button class="remote-button" id="remote-button" title="Record from your phone">
+      <span class="remote-dot" aria-hidden="true"></span>Phone remote
+    </button>
   </footer>
 
+  <script src="qr.js"></script>
   <script src="app.js"></script>
   <script src="intro.js"></script>
 </body>

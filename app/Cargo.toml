@@ -20,6 +20,12 @@ serde.workspace = true
 serde_json.workspace = true
 base64 = "0.22"
 trash = "5"
+# The phone remote: a small web server, its QR code and its secret key.
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+tokio = { version = "1", features = ["net", "sync"] }
+if-addrs = "0.16"
+qrcodegen = "1.8"
+getrandom = "0.3"
 
 [dev-dependencies]
 tempfile.workspace = true

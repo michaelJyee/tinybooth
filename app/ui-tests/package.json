@@ -1,0 +1,12 @@
+{
+  "name": "tinybooth-ui-tests",
+  "private": true,
+  "description": "Browser tests of the app's window and the phone remote. Only for development.",
+  "type": "module",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1"
+  }
+}

@@ -1521,11 +1521,7 @@ async function start() {
     await state.chain; // let earlier profile changes land first
     await state.opening; // and devices finish opening
     await invoke("start_recording");
-    state.takes = {}; // each take's tracks start empty
-    state.recording = true;
-    startTimer();
-    render(); // shows the track sheet
-    ensurePolling();
+    recordingBegan();
   } catch (e) {
     showError(e);
   } finally {
@@ -1538,22 +1534,31 @@ async function stop() {
   state.busy = true;
   updateDock();
   try {
-    const report = await invoke("stop_recording");
-    state.recording = false;
-    state.recordingDir = null;
-    stopTimer();
-    showResult(report);
+    recordingEnded(await invoke("stop_recording"));
   } catch (e) {
-    state.recording = false;
-    state.recordingDir = null;
-    stopTimer();
-    showError(e);
-  } finally {
-    state.busy = false;
-    state.takes = {};
-    render(); // back to the list of inputs
-    resetMeters();
+    recordingEnded(null, e);
   }
+}
+
+function recordingBegan() {
+  state.takes = {}; // each take's tracks start empty
+  state.recording = true;
+  startTimer();
+  render(); // shows the track sheet
+  ensurePolling();
+}
+
+/// With the take's report, or what went wrong.
+function recordingEnded(report, error) {
+  state.recording = false;
+  state.recordingDir = null;
+  stopTimer();
+  if (report) showResult(report);
+  else showError(error);
+  state.busy = false;
+  state.takes = {};
+  render(); // back to the list of inputs
+  resetMeters();
 }
 
 // Poll while anything is switched on (health, meters, previews, timer).
@@ -1801,6 +1806,113 @@ async function revealLast() {
   }
 }
 
+// ----------------------------------------------------------- phone remote --
+// A page Tinybooth serves on the Wi-Fi, to record from a phone: see
+// app/src/remote.rs. This is the window with its QR code, and following along
+// when the phone starts or stops.
+
+const REMOTE_POLL_MS = 1000;
+let remotePoll = null;
+let drawnUrl = null; // whose QR code is being shown
+
+async function openRemote() {
+  hideError();
+  try {
+    const remote = await invoke("set_remote", { on: true });
+    $("remote").hidden = false;
+    drawnUrl = null; // the code forms anew each time
+    drawRemote(remote);
+    $("remote-done").focus();
+    clearInterval(remotePoll);
+    remotePoll = setInterval(refreshRemote, REMOTE_POLL_MS);
+  } catch (e) {
+    showError(e);
+  }
+}
+
+/// Only closes the window; the remote stays on.
+function closeRemote() {
+  $("remote").hidden = true;
+  qrArt.stop();
+}
+
+async function turnOffRemote() {
+  closeRemote();
+  clearInterval(remotePoll);
+  try {
+    drawRemote(await invoke("set_remote", { on: false }));
+  } catch (e) {
+    showError(e);
+  }
+}
+
+async function refreshRemote() {
+  try {
+    const remote = await invoke("remote_state");
+    if (!remote.on) clearInterval(remotePoll);
+    drawRemote(remote);
+  } catch {
+    /* ask again in a second */
+  }
+}
+
+function drawRemote({ on, url, qr, connected }) {
+  const button = $("remote-button");
+  button.classList.toggle("on", on);
+  button.classList.toggle("connected", connected);
+  button.title = !on ? "Record from your phone" : connected ? "Phone connected" : "Phone remote is on";
+  const status = !url ? "This Mac isn't on a network. Connect it to Wi-Fi first."
+    : connected ? "Phone connected" : "Waiting for a phone…";
+  if ($("remote-status-text").textContent !== status) $("remote-status-text").textContent = status;
+  $("remote-status").classList.toggle("connected", connected && !!url);
+  $("remote-status").classList.toggle("offline", !url);
+  $("remote-code").hidden = !url;
+  $("remote-address").hidden = !url;
+  qrArt.connected(connected);
+  if (!url || $("remote").hidden) {
+    drawnUrl = null;
+    return qrArt.stop();
+  }
+  if (drawnUrl === url) return;
+  drawnUrl = $("remote-url").textContent = url;
+  qrArt.show($("remote-code"), qr);
+}
+
+async function copyRemoteUrl() {
+  try {
+    await navigator.clipboard.writeText($("remote-url").textContent);
+    $("remote-copy").textContent = "Copied";
+    setTimeout(() => { $("remote-copy").textContent = "Copy"; }, 1500);
+  } catch {
+    getSelection().selectAllChildren($("remote-url")); // to copy by hand
+  }
+}
+
+/// The phone pressed the button; Rust is already doing the work.
+function onRemote({ kind, report, error }) {
+  if (kind === "starting" || kind === "finishing") {
+    const editor = document.querySelector(".name-edit");
+    if (editor) finishEdit(editor, true);
+    hideError();
+    closeResult();
+    state.busy = true;
+    updateDock();
+  } else if (kind === "recording") {
+    closeRemote();
+    closeScreenSheet();
+    state.busy = false;
+    recordingBegan();
+  } else if (kind === "saved") {
+    recordingEnded(report);
+  } else if (state.recording) {
+    recordingEnded(null, error);
+  } else {
+    state.busy = false;
+    showError(error);
+    updateDock();
+  }
+}
+
 // ------------------------------------------------------------------ setup --
 
 async function init() {
@@ -1856,6 +1968,17 @@ async function init() {
   });
   $("reveal").addEventListener("click", revealLast);
   $("delete-take").addEventListener("click", deleteLast);
+  $("remote-button").addEventListener("click", openRemote);
+  $("remote-help").addEventListener("click", () => {
+    const open = $("remote-tips").hidden;
+    $("remote-tips").hidden = !open;
+    $("remote-help").setAttribute("aria-expanded", String(open));
+    if (open) $("remote-tips").scrollIntoView({ block: "nearest" });
+  });
+  $("remote-done").addEventListener("click", closeRemote);
+  $("remote-off").addEventListener("click", turnOffRemote);
+  $("remote-copy").addEventListener("click", copyRemoteUrl);
+  tauri.event?.listen("remote", (e) => onRemote(e.payload));
   if (!/Mac/.test(navigator.platform)) $("reveal").textContent = "Show folder";
 
   // Space bar starts/stops recording (unless typing or a button has focus).
@@ -1865,11 +1988,12 @@ async function init() {
       closeAddMenu();
       closeScreenSheet();
       closeResult();
+      closeRemote();
     }
     const typing = e.target instanceof HTMLButtonElement || e.target instanceof HTMLInputElement
       || e.target instanceof HTMLSelectElement;
     if (e.code === "Space" && !typing && $("dialog").hidden && $("screen-sheet").hidden
-      && $("result").hidden) {
+      && $("result").hidden && $("remote").hidden) {
       e.preventDefault();
       toggleRecording();
     }

@@ -114,6 +114,35 @@ resolution, and its sound if you tick the box. Good to know:
   while recording hasn't been tested.
 - Not listed? Unlock the phone, plug it in again, and give it ten seconds.
 
+### Phone remote
+
+Start and stop from across the room with your phone. There's no app to install.
+
+1. Click **Phone remote** at the bottom of the window.
+2. Scan the code with your phone's camera and open the link. Your phone and
+   your Mac need to be on the same Wi-Fi.
+3. Tap **Record**. To stop, hold **Stop** for a second and a half, so a stray
+   touch doesn't end your take. (Can't hold? Tap it once, then tap the link below it.)
+
+The phone shows the recording time and how every input is doing. If it
+locks or loses the Wi-Fi, the recording carries on, and the page catches up
+when you return. **Done** closes the window with the code but leaves the
+remote on, which also stops your Mac from going to sleep by itself. **Turn off
+remote**, or quitting Tinybooth, ends it, and the next code is a new one.
+
+**Safari says "Not Secure".** That's expected: the page comes straight from your
+Mac, and an iPhone only trusts encryption set up through the internet.
+
+**Can't connect?** Check that both are on the same Wi-Fi and that no VPN is
+on. Guest, office and hotel networks often stop devices from reaching each
+other. If macOS asks whether Tinybooth may accept incoming connections, allow
+it (System Settings → Network → Firewall).
+
+**Is it safe?** It all stays on your network, and only someone with the code
+can use it, to start and stop and to see the names and health of your inputs.
+They can't get at your recordings. The connection isn't encrypted, though, so
+turn the remote off on networks you don't trust.
+
 ### Profiles
 
 Everything you set up belongs to the current **profile**, shown at the top

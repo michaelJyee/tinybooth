@@ -5,15 +5,19 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod commands;
+mod recorder;
+mod remote;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use tauri::{Manager, RunEvent, State, WindowEvent};
+use tauri::{Emitter, Manager, RunEvent, State, WindowEvent};
 use tinybooth_core::profile::config_dir;
 use tinybooth_core::{DeviceKind, Permission, ProfileStore, Status, Studio, VideoMode};
 
 use crate::commands::{CmdResult, DeviceView, ProfilesView, ReportView};
+use crate::recorder::Recorder;
+use crate::remote::{Remote, RemoteView};
 
 type SharedStudio = Arc<Studio>;
 /// The lock makes profile edits happen one at a time.
@@ -49,11 +53,9 @@ async fn list_devices(studio: State<'_, SharedStudio>) -> CmdResult<Vec<DeviceVi
 }
 
 #[tauri::command]
-async fn start_recording(
-    studio: State<'_, SharedStudio>,
-    profiles: State<'_, SharedProfiles>,
-) -> CmdResult<String> {
-    with_profiles(&studio, &profiles, commands::start_recording).await
+async fn start_recording(recorder: State<'_, Arc<Recorder>>) -> CmdResult<String> {
+    let recorder = recorder.inner().clone();
+    blocking(move || recorder.claim_start(None)?.run()).await
 }
 
 #[tauri::command]
@@ -162,9 +164,30 @@ async fn set_folder(
 }
 
 #[tauri::command]
-async fn stop_recording(studio: State<'_, SharedStudio>) -> CmdResult<ReportView> {
-    let studio = studio.inner().clone();
-    blocking(move || commands::stop_recording(&studio)).await
+async fn stop_recording(recorder: State<'_, Arc<Recorder>>) -> CmdResult<ReportView> {
+    let recorder = recorder.inner().clone();
+    blocking(move || recorder.claim_stop(None)?.run()).await
+}
+
+/// Switch the phone remote on or off (see `remote.rs`).
+#[tauri::command]
+async fn set_remote(remote: State<'_, Arc<Remote>>, on: bool) -> CmdResult<RemoteView> {
+    let remote = remote.inner().clone();
+    blocking(move || {
+        if on {
+            remote.turn_on()?;
+        } else {
+            remote.turn_off();
+        }
+        Ok(remote.view())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn remote_state(remote: State<'_, Arc<Remote>>) -> CmdResult<RemoteView> {
+    let remote = remote.inner().clone();
+    blocking(move || Ok(remote.view())).await
 }
 
 #[tauri::command]
@@ -299,6 +322,8 @@ fn main() {
         "profiles"
     };
     let profiles: SharedProfiles = Arc::new(Mutex::new(ProfileStore::new(config_dir().join(profile_dir))));
+    // The window and the phone remote both record through this.
+    let recorder = Arc::new(Recorder::new(studio.clone(), profiles.clone()));
 
     let app = tauri::Builder::default()
         // Only one Tinybooth at a time: two copies would fight over the same
@@ -316,10 +341,21 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(studio)
         .manage(profiles)
+        .manage(recorder.clone())
+        .setup(move |app| {
+            // Tell the window what the phone does, so it can follow along.
+            let handle = app.handle().clone();
+            app.manage(Arc::new(Remote::new(recorder, move |event| {
+                let _ = handle.emit("remote", event);
+            })));
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             list_devices,
             start_recording,
             stop_recording,
+            set_remote,
+            remote_state,
             status,
             select_devices,
             profiles_state,

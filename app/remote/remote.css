@@ -1,0 +1,287 @@
+/* The phone remote's looks. The colors follow app/ui/style.css, a little
+   stronger for reading at arm's length. Sizes depend on the page's own size
+   (@container): upright, small, and on its side. */
+:root {
+  --bg: #f6f6f7;
+  --surface: #fff;
+  --ink: #1c1c1f;
+  --muted: #66666e;
+  --line: #e4e4e8;
+  --rec: #ff3b30;
+  --blue: #2b5cb8;
+  --blue-button: #2b5cb8; /* behind white text, in dark mode too */
+  --good: #2fa84f;
+  --warn: #e0a100;
+  --warnbg: #fff4d6;
+  --top: env(safe-area-inset-top, 0px);
+  --bot: env(safe-area-inset-bottom, 0px);
+  --side: max(env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #161618;
+    --surface: #1f1f22;
+    --ink: #f2f2f4;
+    --muted: #a0a0a8;
+    --line: #2e2e33;
+    --rec: #ff453a;
+    --blue: #4d82e6;
+    --good: #32d74b;
+    --warn: #ffd60a;
+    --warnbg: #332c12;
+  }
+}
+body {
+  container-type: size;
+  margin: 0;
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  -webkit-text-size-adjust: 100%;
+}
+button {
+  font: inherit;
+  color: inherit;
+  margin: 0;
+  border: 0;
+  padding: 0;
+  background: none;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+button:focus-visible { outline: 3px solid var(--blue); outline-offset: 3px; }
+.screen {
+  box-sizing: border-box;
+  height: 100%;
+  padding: calc(var(--top) + 10px) 20px calc(var(--bot) + 10px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.head { flex: none; height: 44px; display: flex; align-items: center; gap: 10px; }
+.head img { flex: none; width: 32px; height: 32px; }
+.head h1 { margin: 0; font-size: 16px; line-height: 20px; font-weight: 600; }
+.profile { font-size: 13px; line-height: 17px; color: var(--muted); }
+.names { flex: 1; min-width: 0; }
+.conn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  line-height: 18px;
+  color: var(--muted);
+}
+.panel {
+  flex: 1 1 0;
+  min-height: 112px;
+  box-sizing: border-box;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: safe center;
+  text-align: center;
+  overflow: hidden auto;
+}
+.panel > * { flex: none; }
+.panel.is-rec { background: var(--rec); border-color: var(--rec); color: #fff; }
+.panel.is-unknown { background: transparent; border: 2px dashed var(--muted); }
+.word {
+  margin: 0;
+  font-size: 30px;
+  line-height: 36px;
+  font-weight: 700;
+  letter-spacing: -.4px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.time {
+  font-size: clamp(50px, 18cqw, 84px);
+  line-height: 1.12;
+  font-weight: 600;
+  letter-spacing: -.03em;
+  font-variant-numeric: tabular-nums;
+}
+.time.is-dim { color: var(--muted); }
+.sub {
+  overflow-wrap: anywhere;
+  max-width: 290px;
+  margin: 6px 0 0;
+  font-size: 17px;
+  line-height: 23px;
+  color: var(--muted);
+  text-wrap: balance;
+}
+.ico { margin-bottom: 12px; }
+.dot {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #fff;
+  animation: pulse 2s ease-in-out infinite;
+}
+@keyframes pulse { 50% { opacity:.35; } }
+.spin { animation: spin 1s linear infinite; }
+@keyframes spin { to { transform:rotate(360deg); } }
+.side { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
+.side.is-empty { display: none; }
+.warn:empty { display: none; }
+.warn {
+  flex: none;
+  box-sizing: border-box;
+  min-height: 52px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--warnbg);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 16px;
+  line-height: 21px;
+  font-weight: 600;
+}
+.inputs:empty { display: none; }
+.inputs {
+  flex: 0 1 auto;
+  min-height: 44px;
+  margin: 0;
+  padding: 4px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  list-style: none;
+  overflow-y: auto;
+}
+.inputs li {
+  height: 38px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 16px;
+  line-height: 20px;
+  font-weight: 500;
+}
+.inputs li + li { border-top: 1px solid var(--line); }
+.name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.note {
+  flex: none;
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 400;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.action { flex: none; display: flex; flex-direction: column; }
+.btn {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  width: 100%;
+  height: 112px;
+  border-radius: 56px;
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: -.4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.record { background: var(--rec); color: #fff; }
+.stop { background: var(--ink); color: var(--bg); touch-action: none; }
+.blue { background: var(--blue-button); color: #fff; }
+.btn:disabled { background: var(--line); color: var(--muted); cursor: default; }
+.stop::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--rec);
+  transform: scaleX(0);
+  transform-origin: 0 50%;
+  transition: transform .25s ease-out;
+}
+.stop.is-holding::before { transform: scaleX(1); transition: transform 1.5s linear; }
+/* So that presses always land on the button itself, whose contents change. */
+.btn > * { pointer-events: none; }
+.mark { flex: none; width: 30px; height: 30px; border-radius: 50%; background: currentColor; }
+.stop .mark { border-radius: 6px; background: var(--rec); }
+.stop.is-holding .mark { background: currentColor; }
+.hint {
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  line-height: 20px;
+  color: var(--muted);
+  text-align: center;
+}
+.alt {
+  height: 44px;
+  padding: 0 14px;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+@container (max-width: 350px) {
+  .screen { padding-left: 14px; padding-right: 14px; gap: 8px; }
+  .panel { padding: 8px; min-height: 104px; }
+  .word { font-size: 26px; line-height: 32px; }
+  .btn { height: 92px; border-radius: 46px; font-size: 28px; }
+  .hint { height: 44px; }
+  .ico { margin-bottom: 6px; }
+  .sub { overflow-wrap: anywhere; font-size: 16px; line-height: 21px; margin-top: 4px; }
+}
+@container (max-height: 600px) and (max-aspect-ratio: 1/1) {
+  .panel { padding: 6px; min-height: 104px; }
+  .time { font-size: 50px; line-height: 56px; }
+  .word { font-size: 26px; line-height: 32px; }
+  .inputs { display: flex; flex-direction: column; }
+  .inputs li { flex: none; }
+  .inputs .is-bad { order: -1; }
+  /* The reason matters more than the picture or the whole list. */
+  .panel.is-failed { min-height: 172px; }
+  .is-failed .ico { display: none; }
+}
+@container (min-aspect-ratio: 1/1) {
+  .screen {
+    padding-left: max(20px, var(--side));
+    padding-right: max(20px, var(--side));
+    display: grid;
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+    grid-template-rows: 44px minmax(0, 1fr);
+    column-gap: 20px;
+    row-gap: 8px;
+  }
+  .side { grid-column: 2; grid-row: 1/3; justify-content: flex-end; }
+  .time { font-size: clamp(46px, 9cqw, 84px); }
+  .side.is-empty { display: none; }
+  .side.is-empty~*, .panel.is-wide { grid-column: 1/3; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dot, .spin { animation: none; }
+}

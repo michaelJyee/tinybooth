@@ -82,6 +82,8 @@ Not showing up? See the [guide](docs/GUIDE.md#using-the-app).
   its own file, with its sound if you like.
 - **Profiles** remember your inputs, their names and where recordings go.
 - **A health light for every input** shows trouble while you can still fix it.
+- **Your phone as a remote.** Scan a code to start and stop over Wi-Fi, no app
+  needed.
 - **Easy to sync.** Every track is timed against one shared clock.
 - **Light on your Mac.** Video is encoded in hardware.
 - **Crash-tolerant.** A crash or power cut loses seconds, not the session.

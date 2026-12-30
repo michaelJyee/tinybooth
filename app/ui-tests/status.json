@@ -1,0 +1,34 @@
+{
+  "phase": "idle",
+  "take": 0,
+  "elapsed_ms": null,
+  "profile": "Podcast",
+  "inputs": [
+    {
+      "kind": "camera",
+      "name": "Front camera",
+      "available": true,
+      "health": "good",
+      "problem": null,
+      "rate": 30,
+      "bits_per_second": 24000000
+    },
+    {
+      "kind": "microphone",
+      "name": "Host mic",
+      "available": true,
+      "health": "good",
+      "problem": null,
+      "rate": 48000,
+      "bits_per_second": 1536000
+    }
+  ],
+  "last": {
+    "started": true,
+    "duration_ms": 767000,
+    "files": 2,
+    "failed": 0,
+    "lossy": false,
+    "error": null
+  }
+}

@@ -1,0 +1,156 @@
+// The app's window, with pretend devices.
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { test, expect } from "./base.js";
+
+const PAGE = pathToFileURL(fileURLToPath(new URL("../../target/ui-preview/index.html", import.meta.url)));
+
+/** Open the window. `options` are those of mock-tauri.js. */
+async function open(page, options = "select=fake-cam-0,fake-mic-0") {
+  await page.goto(`${PAGE}#${options}`);
+  await expect(page.locator("#intro")).toHaveCount(0); // the mock skips it
+  await expect(page.locator("#profile-name")).not.toHaveText("…");
+}
+
+/** What the Rust side says when the phone starts or stops. */
+const fromPhone = (page, event) => page.evaluate((e) => window.mockEmit("remote", e), event);
+const invoke = (page, command, args) =>
+  page.evaluate(([c, a]) => window.__TAURI__.core.invoke(c, a), [command, args]);
+
+test("a key skips the intro, and does nothing else", async ({ page }) => {
+  await page.goto(`${PAGE}#select=fake-mic-0&intro=0`);
+  await expect(page.locator("#intro")).toBeVisible();
+  await page.keyboard.press("Space");
+  await expect(page.locator("#intro")).toHaveCount(0);
+  await expect(page.locator("#record")).toHaveText("Record");
+  await page.locator("#record").click();
+  await expect(page.locator("#record")).toHaveText("Stop");
+});
+
+test("records a take", async ({ page }) => {
+  await open(page);
+  const record = page.locator("#record");
+  await expect(page.locator("#dock-sub")).toHaveText("2 sources → 2 files");
+  await record.click();
+  await expect(record).toHaveText("Stop");
+  await expect(page.locator("#timer")).not.toHaveText("00:00:00");
+  await expect(page.locator("#profile-button")).toBeDisabled();
+
+  await record.click();
+  await expect(page.locator("#result-title")).toHaveText("Recording saved");
+  await expect(page.locator("#result-files > li")).toHaveCount(2);
+  await page.locator("#result-done").click();
+  await expect(page.locator("#result")).toBeHidden();
+  await expect(record).toHaveText("Record");
+  await expect(record).toBeEnabled();
+});
+
+test("records take after take", async ({ page }) => {
+  await open(page);
+  for (let take = 0; take < 5; take++) {
+    await page.locator("#record").click();
+    await expect(page.locator("#record")).toHaveText("Stop");
+    await page.locator("#record").click();
+    await expect(page.locator("#result-title")).toHaveText("Recording saved");
+    await page.locator("#result-done").click();
+  }
+  await expect(page.locator("#record")).toHaveText("Record");
+});
+
+test("the space bar starts and stops", async ({ page }) => {
+  await open(page);
+  await page.keyboard.press("Space");
+  await expect(page.locator("#record")).toHaveText("Stop");
+  await page.keyboard.press("Space");
+  await expect(page.locator("#result")).toBeVisible();
+});
+
+test("can't record without an input", async ({ page }) => {
+  await open(page, "");
+  await expect(page.locator("#record")).toBeDisabled();
+  await page.keyboard.press("Space");
+  await expect(page.locator("#record")).toHaveText("Record");
+});
+
+test("says why it couldn't start, and can try again", async ({ page }) => {
+  await open(page, "select=fake-cam-0&error");
+  await expect(page.locator("#banner-text")).toContainText("Camera access is denied");
+  await expect(page.locator("#record")).toHaveText("Record");
+  await expect(page.locator("#record")).toBeEnabled();
+});
+
+test("one input that fails doesn't hide the files that were saved", async ({ page }) => {
+  await open(page, "select=fake-cam-0,fake-mic-0&failed");
+  await page.locator("#record").click();
+  await expect(page.locator("#record")).toHaveText("Stop");
+  await page.locator("#record").click();
+  await expect(page.locator("#result-title")).toHaveText("1 track failed");
+  await expect(page.locator("#result-files")).toContainText("The camera was unplugged");
+  await expect(page.locator("#result-files > li")).toHaveCount(2);
+});
+
+test("follows a take controlled from the phone", async ({ page }) => {
+  await open(page);
+  await page.locator("#remote-button").click();
+  await expect(page.locator("#remote")).toBeVisible();
+
+  await fromPhone(page, { kind: "starting" });
+  await expect(page.locator("#record")).toBeDisabled();
+  await invoke(page, "start_recording");
+  await fromPhone(page, { kind: "recording" });
+  await expect(page.locator("#record")).toHaveText("Stop");
+  await expect(page.locator("#remote")).toBeHidden(); // the recording is in view
+
+  await fromPhone(page, { kind: "finishing" });
+  await expect(page.locator("#record")).toBeDisabled();
+  await fromPhone(page, { kind: "saved", report: await invoke(page, "stop_recording") });
+  await expect(page.locator("#result-title")).toHaveText("Recording saved");
+  await expect(page.locator("#record")).toHaveText("Record");
+});
+
+test("a start from the phone that fails leaves the window ready", async ({ page }) => {
+  await open(page);
+  await fromPhone(page, { kind: "starting" });
+  await fromPhone(page, { kind: "failed", error: "the camera is busy" });
+  await expect(page.locator("#banner-text")).toHaveText("The camera is busy");
+  await expect(page.locator("#record")).toBeEnabled();
+});
+
+test("shows a QR code that can be scanned", async ({ page }) => {
+  await open(page);
+  await page.locator("#remote-button").click();
+  await expect(page.locator("#remote-url")).toHaveText(/^http:\/\//);
+  await expect(page.locator("#remote-status-text")).toHaveText("Waiting for a phone…");
+
+  // Compare every square, near its corner: a character covers its middle.
+  const wrong = () => page.evaluate(async () => {
+    const { qr } = await window.__TAURI__.core.invoke("remote_state");
+    const canvas = document.getElementById("remote-code");
+    const ctx = canvas.getContext("2d");
+    const cells = qr.length + 8;
+    let count = 0;
+    for (let y = -4; y < qr.length + 4; y++) {
+      for (let x = -4; x < qr.length + 4; x++) {
+        const at = (i) => Math.floor(((i + 4.12) * canvas.width) / cells);
+        const [r, g, b] = ctx.getImageData(at(x), at(y), 1, 1).data;
+        const dark = 0.3 * r + 0.59 * g + 0.11 * b < 130;
+        if (dark !== (qr[y]?.[x] === "#")) count++;
+      }
+    }
+    return count;
+  });
+  await expect.poll(wrong).toBe(0);
+});
+
+test("the phone remote's sheet closes, and the remote can be turned off", async ({ page }) => {
+  await open(page);
+  await page.locator("#remote-button").click();
+  await expect(page.locator("#remote")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#remote")).toBeHidden();
+  expect((await invoke(page, "remote_state")).on).toBe(true);
+
+  await page.locator("#remote-button").click();
+  await page.locator("#remote-off").click();
+  await expect(page.locator("#remote")).toBeHidden();
+  expect((await invoke(page, "remote_state")).on).toBe(false);
+});

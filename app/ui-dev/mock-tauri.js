@@ -19,6 +19,8 @@
 //   #saved                          record ~4 s, then stop (shows the result)
 //   #phone                          an iPhone and an iPad are plugged in
 //   #intro                          play the intro (#intro=1200: stand still at 1.2 s)
+//   #remote                         open the "Phone remote" window (a pretend address);
+//                                   #remote=connected: with a phone
 //   #dark                           switch to dark mode
 //   #failed                         with #saved: one track failed
 //   #error                          make start fail with a permission error
@@ -161,7 +163,53 @@
     };
   }
 
+  // The code for that address.
+  const qrRows = [
+    "#######   #     ##  ##  # #######",
+    "#     # ###  ##   #  #  # #     #",
+    "# ### # #### #       # #  # ### #",
+    "# ### # # #      # ####   # ### #",
+    "# ### #   ###  #  ### ### # ### #",
+    "#     #   ####  #   #     #     #",
+    "####### # # # # # # # # # #######",
+    "        ##    #   #     #        ",
+    "#     # #  ### ######    ##  ### ",
+    "##  #    # ##  ##  ## ####  #### ",
+    " # #### ### #  ####         # #  ",
+    " # #   #  # # #   ##  # ####### #",
+    "# # # ###  ######     ##  ##    #",
+    " # ###       ## # ## #### ## ####",
+    " #### ## ######  #    # #  ### # ",
+    " #   #   ##  ###  # # # ### # # #",
+    "  ## ##  # #### #####      ###  #",
+    "# # #  # #### ##   #  #####  ####",
+    "#  # ##   ## # ## ## # ## #  ####",
+    " #  ## #####       #   #   ##### ",
+    "##  ####   #   # #  #  # # ### # ",
+    "##  #  # ###    # ###  ##  ##    ",
+    "#  ## # #   # ## #  ##  # #   ## ",
+    "#  #    ## ## ### ### ## #    # #",
+    "######### ######  ##  #######  # ",
+    "        ## # ###  ##    #   # ###",
+    "#######    #   ##    #### # # #  ",
+    "#     #   #  # ## ###   #   # # #",
+    "# ### #   ## ### #  #   ###### # ",
+    "# ### #   #  # ##### ##     #  ##",
+    "# ### #     ####   ##  ##  ## ###",
+    "#     #   #  #  #  ##    #  ###  ",
+    "####### # ##   # ## #  ### ##  # ",
+  ];
+  let remoteOn = false;
+  const remoteView = () => (remoteOn ? {
+    on: true,
+    url: "http://192.168.1.23:8466/#0123456789abcdef0123456789abcdef",
+    qr: qrRows,
+    connected: opts.get("remote") === "connected",
+  } : { on: false, url: null, qr: null, connected: false });
+
   const commands = {
+    set_remote: ({ on }) => { remoteOn = on; return remoteView(); },
+    remote_state: remoteView,
     list_devices: () => devices,
     select_devices: async ({ ids }) => {
       await new Promise((r) => setTimeout(r, Number(opts.get("slow")) || 300)); // cameras take a moment to open
@@ -324,6 +372,7 @@
     delete_take: () => null,
   };
 
+  const listeners = [];
   window.__TAURI__ = {
     core: {
       invoke: async (cmd, args) => {
@@ -333,6 +382,11 @@
       },
     },
     dialog: { open: async () => "/Users/you/Desktop/Podcast" },
+    event: { listen: async (name, handler) => { listeners.push([name, handler]); } },
+  };
+  // Pretend the Rust side sent an event (used by app/ui-tests).
+  window.mockEmit = (name, payload) => {
+    for (const [to, handler] of listeners) if (to === name) handler({ payload });
   };
 
   // #rename: name cam2 "Wide" through the inline editor, then start renaming mic2.
@@ -385,6 +439,9 @@
       document.getElementById("profile-button").click();
       document.querySelector('[data-menu="new"]').click();
     }, 500));
+  }
+  if (opts.has("remote")) {
+    window.addEventListener("load", () => setTimeout(() => document.getElementById("remote-button").click(), 500));
   }
   // #dark: click the light/dark switch if it isn't dark already.
   if (opts.has("dark")) {

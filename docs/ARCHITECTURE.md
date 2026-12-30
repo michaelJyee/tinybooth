@@ -336,6 +336,7 @@ hardware.
 using the system's own web view, and lets its JavaScript call Rust functions.
 
 - `ui/intro.js`: the ASCII intro shown while the app loads.
+- `ui/qr.js`: the phone remote's QR code, drawn from moving characters.
 - `ui/index.html`, `ui/style.css`, `ui/app.js`: the interface. Plain
   HTML/CSS/JS, no framework, no build step.
 - `src/main.rs`: registers the commands JavaScript can call
@@ -347,6 +348,15 @@ using the system's own web view, and lets its JavaScript call Rust functions.
   the list meanwhile. It also
   makes sure quitting during a recording finishes the files first.
 - `src/commands.rs`: what those commands do, as plain testable functions.
+- `src/recorder.rs`: starting and stopping, shared by the window and the phone
+  remote, so that only one of them can do it at a time.
+- `src/remote.rs`: the phone remote, a small web server (using
+  [axum](https://docs.rs/axum)) that only runs while switched on. The top of
+  the file lists its requests and explains the secret key. When the phone
+  starts or stops, Rust does the work and sends the window a `remote` event,
+  which `onRemote` in `app.js` follows.
+- `remote/`: the page the phone gets. `screenFor` in `remote.js` says what each
+  state shows, `draw` puts it on the page.
 - `tauri.conf.json`: window size, app name, bundle settings.
 - `Info.plist`: the text macOS shows when asking for camera/mic permission.
 - `capabilities/default.json`: what the web page is allowed to do (Tauri
