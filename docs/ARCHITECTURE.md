@@ -585,6 +585,11 @@ Screens larger than 4K (for example a 5K display) are scaled down to fit
 3840×2160, because larger H.264 files don't play in many editors and players
 (`fit_within` in `screen.rs`).
 
+**Staying awake.** `Studio` holds a `KeepAwake` (from `Backend::keep_awake`)
+from just before the devices start recording until the files are finished.
+Dropping it lets the computer sleep again. On macOS it's a power assertion
+(`awake.rs`), which macOS also drops if the program crashes.
+
 WAV files have a 4 GB limit: about 6 hours for a mono 48 kHz microphone.
 RF64 support is on the roadmap.
 

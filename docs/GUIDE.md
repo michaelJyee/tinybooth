@@ -286,6 +286,9 @@ to line up visually in any editor.
   over an hour their tracks can drift apart by a second or more. For long
   recordings, use one audio interface with several inputs. Its inputs share
   one clock and still show up as separate channels.
+- **Sleep.** While recording, Tinybooth keeps your Mac awake, and its display
+  on if you record a screen or application. Closing the lid, choosing Sleep or
+  running out of battery still stops it, so plug it in and leave it open.
 - **Disk space.** Plan for roughly 2–5 GB per camera per hour, and about
   700 MB per microphone per hour.
 

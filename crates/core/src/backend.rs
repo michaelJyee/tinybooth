@@ -80,6 +80,9 @@ pub struct TrackStats {
     pub note: Option<String>,
 }
 
+/// Keeps the computer awake until it is dropped. See [`Backend::keep_awake`].
+pub type KeepAwake = Box<dyn Send>;
+
 /// A source of devices, and the factory for [`Source`]s.
 ///
 /// A backend usually covers some kinds only: the macOS backend does cameras
@@ -115,6 +118,13 @@ pub trait Backend: Send + Sync {
     /// The icon (PNG) of the application a screen input records, if it
     /// records one.
     fn app_icon(&self, _device: &DeviceInfo) -> Option<Vec<u8>> {
+        None
+    }
+
+    /// Stop the computer from going to sleep on its own, and with `display`
+    /// also its display from turning off, until the result is dropped. `None`
+    /// if this backend can't.
+    fn keep_awake(&self, _display: bool) -> Option<KeepAwake> {
         None
     }
 }
@@ -229,6 +239,11 @@ impl Backend for CompositeBackend {
 
     fn app_icon(&self, device: &DeviceInfo) -> Option<Vec<u8>> {
         self.for_kind(device.kind).ok()?.app_icon(device)
+    }
+
+    /// The first backend that can keeps the computer awake for all of them.
+    fn keep_awake(&self, display: bool) -> Option<KeepAwake> {
+        self.backends.iter().find_map(|b| b.keep_awake(display))
     }
 }
 

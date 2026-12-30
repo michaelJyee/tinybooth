@@ -90,4 +90,14 @@ mod tests {
             assert!(kinds.contains(&DeviceKind::Screen));
         }
     }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn the_mac_can_be_kept_awake() {
+        assert!(
+            CompositeBackend::new(native_backends())
+                .keep_awake(false)
+                .is_some()
+        );
+    }
 }

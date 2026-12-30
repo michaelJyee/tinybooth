@@ -12,6 +12,7 @@
 //!   AVFoundation like a camera.
 //! * **Permissions**: camera / microphone via `AVCaptureDevice`, screen via
 //!   CoreGraphics.
+//! * **Staying awake** while recording: an IOKit power assertion.
 //!
 //! Full-size video never passes through Rust code: it goes straight from the
 //! camera to the hardware encoder to disk, so recording three 1080p cameras
@@ -27,6 +28,8 @@
 
 #[cfg(target_os = "macos")]
 pub mod actor;
+#[cfg(target_os = "macos")]
+mod awake;
 #[cfg(target_os = "macos")]
 mod camera;
 #[cfg(target_os = "macos")]
@@ -45,9 +48,10 @@ pub use backend::MacBackend;
 
 #[cfg(target_os = "macos")]
 mod backend {
+    use tinybooth_core::backend::KeepAwake;
     use tinybooth_core::{Backend, DeviceInfo, DeviceKind, Permission, RecordContext, Result, Source};
 
-    use crate::{camera, permissions, phone, screen};
+    use crate::{awake::Awake, camera, permissions, phone, screen};
 
     /// Cameras and screens on macOS. Microphones are handled by
     /// `tinybooth-audio`.
@@ -104,6 +108,10 @@ mod backend {
                 DeviceKind::Screen => screen::app_icon(&device.id),
                 _ => None,
             }
+        }
+
+        fn keep_awake(&self, display: bool) -> Option<KeepAwake> {
+            Some(Box::new(Awake::new(display)?))
         }
     }
 }

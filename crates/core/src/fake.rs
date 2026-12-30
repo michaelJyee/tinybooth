@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use crate::backend::{Backend, Permission, RecordContext, Source, TrackStats};
+use crate::backend::{Backend, KeepAwake, Permission, RecordContext, Source, TrackStats};
 use crate::clock::SharedClock;
 use crate::device::{DeviceInfo, DeviceKind};
 use crate::error::{Error, Result};
@@ -217,6 +217,25 @@ impl Backend for FakeBackend {
     fn thumbnail(&self, device: &DeviceInfo) -> Option<Vec<u8>> {
         let index = self.devices.iter().position(|d| d.id == device.id)?;
         test_card(index)
+    }
+
+    fn keep_awake(&self, display: bool) -> Option<KeepAwake> {
+        let what = if display {
+            "computer and display"
+        } else {
+            "computer"
+        };
+        self.log.push(format!("awake {what}"));
+        Some(Box::new(FakeAwake(self.log.clone())))
+    }
+}
+
+/// Notes in the log when the computer may sleep again.
+struct FakeAwake(FakeLog);
+
+impl Drop for FakeAwake {
+    fn drop(&mut self) {
+        self.0.push("may sleep".into());
     }
 }
 

@@ -19,7 +19,7 @@ use std::sync::{Mutex, MutexGuard, TryLockError};
 
 use serde::Serialize;
 
-use crate::backend::{Backend, Permission, RecordContext, Source};
+use crate::backend::{Backend, KeepAwake, Permission, RecordContext, Source};
 use crate::clock::{MonotonicClock, SharedClock};
 use crate::device::{DeviceInfo, DeviceKind, assign_indices};
 use crate::error::{Error, Result};
@@ -76,6 +76,8 @@ struct State {
     /// Open devices not currently recording.
     armed: Vec<Opened>,
     session: Option<ActiveSession>,
+    /// Held while recording, so the computer doesn't go to sleep.
+    awake: Option<KeepAwake>,
 }
 
 /// See the [module docs](self).
@@ -268,12 +270,19 @@ impl Studio {
         if let Some(problem) = self.arm(state, devices).into_iter().next() {
             return Err(problem);
         }
+        // A display that turned off would leave nothing to record of a screen
+        // (a plugged-in phone has its own).
+        let display = devices
+            .iter()
+            .any(|d| d.kind == DeviceKind::Screen && !d.is_phone());
+        let awake = self.backend.keep_awake(display);
         let sources = std::mem::take(&mut state.armed);
         match session::begin(sources, root, self.clock.clone()) {
             Ok(mut session) => {
                 session.set_profile(profile);
                 let dir = session.dir().to_path_buf();
                 state.session = Some(session);
+                state.awake = awake;
                 Ok(dir)
             }
             Err((error, sources)) => {
@@ -288,6 +297,7 @@ impl Studio {
         let mut state = self.lock();
         let mut session = state.session.take().ok_or(Error::NotRecording)?;
         let report = session.finish();
+        state.awake = None; // only now: the files are finished
         state.armed = session.into_sources();
         self.recording.store(false, Ordering::Relaxed);
         report
@@ -510,6 +520,61 @@ mod tests {
         assert_eq!(report.dir, dir);
         assert!(!studio.is_recording());
         assert_eq!(studio.status().tracks.len(), 6, "devices stay on after stopping");
+    }
+
+    #[test]
+    fn stays_awake_exactly_while_recording() {
+        let backend = FakeBackend::demo();
+        let log = backend.log();
+        let studio = Studio::new(Box::new(backend));
+        let root = tempfile::tempdir().unwrap();
+
+        let devices = ids(&studio, &["mic0"]);
+        studio.select(&devices).unwrap();
+        assert_eq!(log.count("awake"), 0, "not just for being switched on");
+        studio.start(&devices, root.path()).unwrap();
+        studio.stop().unwrap();
+        assert_eq!(
+            log.events(),
+            [
+                "open fake-mic-0",
+                "awake computer",
+                "start fake-mic-0",
+                "stop fake-mic-0",
+                "may sleep"
+            ]
+        );
+
+        // Recording a screen needs the display on; a phone's screen doesn't.
+        studio.start(&ids(&studio, &["screen0"]), root.path()).unwrap();
+        assert_eq!(log.count("awake computer and display"), 1);
+        studio.stop().unwrap();
+        assert_eq!(log.count("may sleep"), 2);
+    }
+
+    #[test]
+    fn a_plugged_in_phone_lets_the_display_turn_off() {
+        let id = format!("{}x", crate::device::PHONE_ID_PREFIX);
+        let phone = DeviceInfo::new(id, DeviceKind::Screen, "My iPhone");
+        let backend = FakeBackend::new(vec![phone]);
+        let log = backend.log();
+        let studio = Studio::new(Box::new(backend));
+        let root = tempfile::tempdir().unwrap();
+        studio.start(&studio.devices().unwrap(), root.path()).unwrap();
+        assert_eq!(log.count("awake computer"), 1);
+        assert_eq!(log.count("awake computer and display"), 0);
+    }
+
+    #[test]
+    fn may_sleep_again_if_recording_could_not_start() {
+        let backend = FakeBackend::demo().failing_start("fake-cam-0");
+        let log = backend.log();
+        let studio = Studio::new(Box::new(backend));
+        let root = tempfile::tempdir().unwrap();
+        let cam0 = ids(&studio, &["cam0"]);
+        studio.start(&cam0, root.path()).unwrap_err();
+        assert_eq!(log.count("awake"), 1);
+        assert_eq!(log.count("may sleep"), 1);
     }
 
     #[test]
