@@ -160,7 +160,7 @@ function screenFor(now) {
       if (last.failed) lines.push(`${plural(last.failed, "input")} couldn’t be saved`);
       if (last.lossy) lines.push("Some data was lost");
       return {
-        icon: fine ? GOOD(48) : BAD(44), title: last.files ? "Saved" : "Nothing was saved", lines: [lines],
+        look: "is-saved", icon: fine ? GOOD(48) : BAD(44), title: last.files ? "Saved" : "Nothing was saved", lines: [lines],
         button: "blue", label: "<span>Done</span>", press: "done",
       };
     }
@@ -297,6 +297,7 @@ function drawTime() {
 
 function drawInputs(inputs) {
   const list = $("inputs");
+  list.classList.toggle("is-long", inputs.length > 5);
   while (list.children.length > inputs.length) list.lastChild.remove();
   inputs.forEach((input, i) => {
     const row = list.children[i] || list.appendChild(document.createElement("li"));

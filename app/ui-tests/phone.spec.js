@@ -225,13 +225,43 @@ test("how a take ended before the page was opened is old news", async ({ page, m
   await expect(title(page)).toHaveText("Ready");
 });
 
-for (const [name, size] of [["a small phone", { width: 320, height: 460 }], ["landscape", { width: 667, height: 320 }]]) {
-  test(`Stop is fully in view on ${name}`, async ({ page, mac }) => {
+const SIZES = {
+  "an iPhone": { width: 390, height: 664 },
+  "a small iPhone": { width: 375, height: 547 },
+  "a very small screen": { width: 320, height: 460 },
+  "a phone on its side": { width: 667, height: 320 },
+};
+for (const [name, size] of Object.entries(SIZES)) {
+  test(`with many inputs, only their list scrolls on ${name}`, async ({ page, mac }) => {
     await page.setViewportSize(size);
     mac.recording();
-    mac.status.inputs = Array.from({ length: 7 }, (_, i) => ({ ...STATUS.inputs[0], name: `Camera ${i + 1}`, health: "struggling" }));
+    mac.status.inputs = Array.from({ length: 14 }, (_, i) => ({ ...STATUS.inputs[0], name: `Camera ${i + 1}` }));
+    Object.assign(mac.status.inputs[12], { health: "dropping", problem: "data lost" });
     await mac.open();
     await expect(title(page)).toHaveText("Recording");
-    await expect(button(page)).toBeInViewport({ ratio: 1 });
+
+    // How much of each is out of view.
+    const hidden = () => page.evaluate(() => Object.fromEntries(["#panel", "#inputs", "html"].map((s) => {
+      const e = document.querySelector(s);
+      return [s, e.scrollHeight - e.clientHeight];
+    })));
+    const parts = await hidden();
+    expect(parts["#panel"]).toBeLessThanOrEqual(0);
+    expect(parts.html).toBeLessThanOrEqual(0);
+    expect(parts["#inputs"]).toBeGreaterThan(100);
+    for (const part of [title(page), page.locator("#time"), page.locator("#warn"), button(page)]) {
+      await expect(part).toBeInViewport({ ratio: 1 });
+    }
+    await expect(page.locator("#inputs .is-bad")).toBeInViewport({ ratio: 0.9 }); // though it's the 13th
+
+    // It stays where it was scrolled to while the status keeps coming in.
+    await page.locator("#inputs").evaluate((list) => { list.scrollTop = 1e6; });
+    await expect(page.getByText("Camera 14")).toBeInViewport({ ratio: 0.9 });
+    await page.waitForTimeout(1000);
+    await expect(page.getByText("Camera 14")).toBeInViewport({ ratio: 0.9 });
+
+    mac.ended();
+    await expect(title(page)).toHaveText("Saved");
+    expect((await hidden())["#panel"]).toBeLessThanOrEqual(0);
   });
 }

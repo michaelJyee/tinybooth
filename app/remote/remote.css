@@ -10,6 +10,7 @@
   --rec: #ff3b30;
   --blue: #2b5cb8;
   --blue-button: #2b5cb8; /* behind white text, in dark mode too */
+  --shade: rgba(0, 0, 0, .16);
   --good: #2fa84f;
   --warn: #e0a100;
   --warnbg: #fff4d6;
@@ -26,6 +27,7 @@
     --line: #2e2e33;
     --rec: #ff453a;
     --blue: #4d82e6;
+    --shade: rgba(0, 0, 0, .6);
     --good: #32d74b;
     --warn: #ffd60a;
     --warnbg: #332c12;
@@ -74,9 +76,10 @@ button:focus-visible { outline: 3px solid var(--blue); outline-offset: 3px; }
   line-height: 18px;
   color: var(--muted);
 }
+/* The status always fits: with many inputs, it's their list that scrolls. */
 .panel {
   flex: 1 1 0;
-  min-height: 112px;
+  min-height: 168px;
   box-sizing: border-box;
   padding: 16px;
   border: 1px solid var(--line);
@@ -91,6 +94,7 @@ button:focus-visible { outline: 3px solid var(--blue); outline-offset: 3px; }
 }
 .panel > * { flex: none; }
 .panel.is-rec { background: var(--rec); border-color: var(--rec); color: #fff; }
+.panel.is-saved, .panel.is-failed { min-height: 208px; }
 .panel.is-unknown { background: transparent; border: 2px dashed var(--muted); }
 .word {
   margin: 0;
@@ -155,10 +159,21 @@ button:focus-visible { outline: 3px solid var(--blue); outline-offset: 3px; }
   padding: 4px 16px;
   border: 1px solid var(--line);
   border-radius: 12px;
-  background: var(--surface);
+  /* A shade at an edge with more behind it: at the end, the surface moves over it. */
+  background:
+    linear-gradient(var(--surface) 40%, transparent) 0 0 / 100% 36px no-repeat local,
+    linear-gradient(transparent, var(--surface) 60%) 0 100% / 100% 36px no-repeat local,
+    linear-gradient(var(--shade), transparent) 0 0 / 100% 14px no-repeat scroll,
+    linear-gradient(transparent, var(--shade)) 0 100% / 100% 14px no-repeat scroll,
+    var(--surface);
   list-style: none;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  position: relative; /* keeps the text for VoiceOver inside */
 }
+/* Trouble first, as the end of the list may be out of view. */
+.inputs.is-long { display: flex; flex-direction: column; }
+.inputs.is-long .is-bad { order: -1; }
 .inputs li {
   height: 38px;
   display: flex;
@@ -169,6 +184,9 @@ button:focus-visible { outline: 3px solid var(--blue); outline-offset: 3px; }
   font-weight: 500;
 }
 .inputs li + li { border-top: 1px solid var(--line); }
+/* These can be shown in another order: each has its line below. */
+.inputs.is-long li { flex: none; border-top: 0; border-bottom: 1px solid var(--line); }
+.inputs.is-long li:last-child:not(.is-bad) { border-bottom: 0; }
 .name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .note {
   flex: none;
@@ -265,6 +283,7 @@ button:focus-visible { outline: 3px solid var(--blue); outline-offset: 3px; }
   .inputs .is-bad { order: -1; }
   /* The reason matters more than the picture or the whole list. */
   .panel.is-failed { min-height: 172px; }
+  .panel.is-saved { min-height: 164px; }
   .is-failed .ico { display: none; }
 }
 @container (min-aspect-ratio: 1/1) {
