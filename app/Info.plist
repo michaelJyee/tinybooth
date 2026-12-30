@@ -7,5 +7,7 @@
   <string>Tinybooth records the cameras you choose to separate video files.</string>
   <key>NSMicrophoneUsageDescription</key>
   <string>Tinybooth records the microphones you choose to separate audio files.</string>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>Tinybooth only uses this to resize the window you record to the video size you picked.</string>
 </dict>
 </plist>

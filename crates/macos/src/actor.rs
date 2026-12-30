@@ -20,12 +20,13 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
 use objc2::rc::autoreleasepool;
 use tinybooth_core::{
-    DeviceInfo, Error, Health, HealthMeter, Preview, PreviewSlot, Result, Source, TrackStats,
+    DeviceInfo, Error, Health, HealthMeter, Preview, PreviewSlot, Result, Source, TrackStats, WindowShape,
 };
 
 /// How often [`Capture::tick`] runs.
@@ -53,7 +54,11 @@ pub struct ActorSource {
     recording: bool,
     health: HealthMeter,
     preview: PreviewSlot,
+    window: SharedShape,
 }
+
+/// How the recorded window fits its video, shared with the capture.
+pub type SharedShape = Arc<Mutex<Option<WindowShape>>>;
 
 /// Spawn the actor thread and build the capture there with `make`.
 pub fn spawn<C, F>(
@@ -121,6 +126,7 @@ where
             recording: false,
             health,
             preview,
+            window: SharedShape::default(),
         }),
         Ok(Err(e)) => {
             let _ = handle.join();
@@ -134,6 +140,12 @@ where
 }
 
 impl ActorSource {
+    /// Report [`Source::window_shape`] from here, where the capture puts it.
+    pub fn with_window(mut self, window: SharedShape) -> Self {
+        self.window = window;
+        self
+    }
+
     fn ask<T>(&self, make: impl FnOnce(Sender<Result<T>>) -> Cmd) -> Result<T> {
         let (reply_tx, reply_rx) = mpsc::channel();
         self.tx
@@ -177,6 +189,10 @@ impl Source for ActorSource {
         self.preview.seq()
     }
 
+    fn window_shape(&self) -> Option<WindowShape> {
+        *self.window.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
     fn set_previews(&self, on: bool) {
         self.preview.set_enabled(on);
     }
@@ -196,7 +212,6 @@ impl Drop for ActorSource {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::{Arc, Mutex};
     use tinybooth_core::{DeviceKind, MonotonicClock};
 
     struct Probe(Arc<Mutex<Vec<String>>>, std::thread::ThreadId);

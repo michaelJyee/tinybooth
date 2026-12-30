@@ -12,7 +12,7 @@ tinybooth-core.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = { version = "0.6", features = ["exception"] }
 block2 = "0.6"
-objc2-foundation = "0.3"
+objc2-foundation = { version = "0.3", features = ["objc2-core-services"] }
 objc2-av-foundation = { version = "0.3", features = ["objc2-core-media", "objc2-core-video", "dispatch2"] }
 objc2-core-media = { version = "0.3", features = ["objc2-core-video"] }
 objc2-core-video = "0.3"
@@ -21,3 +21,4 @@ objc2-screen-capture-kit = "0.3"
 objc2-core-graphics = "0.3"
 objc2-core-foundation = "0.3"
 objc2-app-kit = "0.3"
+objc2-core-services = { version = "0.3", default-features = false, features = ["std", "AE", "AEDataModel", "AppleEvents", "objc2"] }

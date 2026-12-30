@@ -303,6 +303,9 @@ buffers to a channel. See
   screen on only checks it can be captured; the stream is built when
   recording starts. Displays are listed with CoreGraphics, which needs no
   permission.
+- [`window.rs`](../crates/macos/src/window.rs): resizes another application's
+  window to the shape chosen for its video, with Apple events
+  (what AppleScript sends), which macOS allows one application at a time.
 - [`permissions.rs`](../crates/macos/src/permissions.rs): asks macOS for
   camera, microphone and screen access.
 - [`actor.rs`](../crates/macos/src/actor.rs): the thread-per-device pattern,

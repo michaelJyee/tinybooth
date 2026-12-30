@@ -3,13 +3,16 @@
 //! The functions here are plain Rust taking a [`Studio`], so they are unit
 //! tested without starting a window; `main.rs` wraps them as Tauri commands.
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use base64::Engine;
 use serde::Serialize;
 use tinybooth_core::manifest::TrackEntry;
 use tinybooth_core::naming::track_file_name;
-use tinybooth_core::{DeviceInfo, DeviceKind, Permission, Profile, ProfileStore, Studio, VideoMode};
+use tinybooth_core::{
+    DeviceInfo, DeviceKind, FRAME_SIZES, FrameSize, Permission, Profile, ProfileStore, Studio, VideoMode,
+};
 
 /// A device as the UI sees it.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -30,6 +33,9 @@ pub struct DeviceView {
     pub phone: bool,
     /// Screens: the title of the one window this records.
     pub window: Option<String>,
+    /// Applications and windows: the sizes they can be recorded at. Empty if
+    /// the application doesn't let others resize it.
+    pub sizes: Vec<FrameSize>,
 }
 
 impl From<&DeviceInfo> for DeviceView {
@@ -45,6 +51,11 @@ impl From<&DeviceInfo> for DeviceView {
             app: d.app.clone(),
             phone: d.is_phone(),
             window: d.window.clone(),
+            sizes: if d.can_resize() {
+                FRAME_SIZES.to_vec()
+            } else {
+                Vec::new()
+            },
         }
     }
 }
@@ -63,6 +74,8 @@ pub struct InputView {
     pub audio: bool,
     /// Cameras: the chosen resolution and frame rate (`None` = auto).
     pub mode: Option<VideoMode>,
+    /// Applications and windows: the chosen size (`None` = as it is).
+    pub size: Option<FrameSize>,
     /// Id of the connected device this input refers to; `None` = unplugged.
     pub connected: Option<String>,
     /// The file it records to inside each recording's folder, e.g.
@@ -183,6 +196,7 @@ fn profiles_view(store: &ProfileStore, profile: Profile, devices: &[DeviceInfo])
             on: r.input.on,
             audio: r.input.audio,
             mode: r.input.mode,
+            size: r.input.size,
             file: r.device.as_ref().map(track_file_name),
             connected: r.device.map(|d| d.id),
         })
@@ -332,6 +346,25 @@ pub fn set_camera_mode(
     })
 }
 
+/// Record an application or window at `size`, or as big as it is (`None`).
+pub fn set_frame_size(
+    studio: &Studio,
+    store: &ProfileStore,
+    id: &str,
+    size: Option<FrameSize>,
+) -> CmdResult<ProfilesView> {
+    edit_profile(studio, store, |profile, devices| {
+        let device = connected(devices, id)?;
+        if let Some(size) = size
+            && !(device.can_resize() && FRAME_SIZES.contains(&size))
+        {
+            return Err(format!("{} can't be recorded at {size}", device.name));
+        }
+        profile.set_size(device, devices, size);
+        Ok(())
+    })
+}
+
 /// Add a connected device to the current profile, switched on.
 pub fn add_input(studio: &Studio, store: &ProfileStore, id: &str) -> CmdResult<ProfilesView> {
     edit_profile(studio, store, |profile, devices| {
@@ -453,6 +486,38 @@ pub fn allow_access(
     let state = studio.backend().request_permission(kind);
     if !state.is_granted()
         && let Some(url) = tinybooth_core::studio::privacy_settings_url(kind)
+    {
+        open(url)?;
+    }
+    Ok(state)
+}
+
+/// For each of these applications and windows: may Tinybooth resize it?
+/// Doesn't ask. "restricted": it can't be resized by others.
+pub fn resize_permissions(studio: &Studio, ids: &[String]) -> HashMap<String, Permission> {
+    ids.iter()
+        .map(|id| (id.clone(), resize_permission(studio, id, false)))
+        .collect()
+}
+
+fn resize_permission(studio: &Studio, id: &str, ask: bool) -> Permission {
+    let device = DeviceInfo::new(id, DeviceKind::Screen, "");
+    studio.backend().resize_permission(&device, ask)
+}
+
+/// Let macOS ask whether Tinybooth may resize this application's windows, if
+/// it hasn't yet. With `settings` ("Allow access"), an earlier no opens the
+/// page of System Settings where it can be changed: macOS asks only once.
+pub fn allow_resize(
+    studio: &Studio,
+    id: &str,
+    settings: bool,
+    open: impl FnOnce(&str) -> CmdResult<()>,
+) -> CmdResult<Permission> {
+    let state = resize_permission(studio, id, true);
+    if settings
+        && !matches!(state, Permission::Granted | Permission::Restricted)
+        && let Some(url) = tinybooth_core::studio::resize_settings_url()
     {
         open(url)?;
     }
@@ -633,6 +698,97 @@ mod tests {
     }
 
     #[test]
+    fn choosing_the_size_of_an_application() {
+        let mut safari = DeviceInfo::new("app:com.apple.Safari", DeviceKind::Screen, "Safari");
+        safari.app = Some("Safari".into());
+        safari.resizable = true;
+        let display = DeviceInfo::new("1", DeviceKind::Screen, "Display");
+        let studio = Studio::new(Box::new(FakeBackend::new(vec![safari, display])));
+        let (_dir, store) = store();
+        let views = list_devices(&studio).unwrap();
+        assert_eq!(views[0].sizes, FRAME_SIZES);
+        assert!(views[1].sizes.is_empty(), "a display has its own size");
+
+        let hd = Some(FrameSize::new(1920, 1080));
+        let safari = "app:com.apple.Safari";
+        add_input(&studio, &store, safari).unwrap();
+        let view = set_frame_size(&studio, &store, safari, hd).unwrap();
+        assert_eq!(view.inputs[0].size, hd);
+        let chosen = devices_to_select(&studio, &store, &[safari.into()]).unwrap();
+        assert_eq!(chosen[0].frame_size, hd, "it reaches the input that's opened");
+
+        for (id, size) in [("1", hd), (safari, Some(FrameSize::new(123, 45)))] {
+            let error = set_frame_size(&studio, &store, id, size).unwrap_err();
+            assert!(error.contains("can't be recorded at"), "{error}");
+        }
+        let view = set_frame_size(&studio, &store, safari, None).unwrap();
+        assert_eq!(view.inputs[0].size, None);
+    }
+
+    #[test]
+    fn each_profile_keeps_its_own_size() {
+        let id = "app:com.apple.Safari";
+        let mut safari = DeviceInfo::new(id, DeviceKind::Screen, "Safari");
+        safari.app = Some("Safari".into());
+        safari.resizable = true;
+        let studio = Studio::new(Box::new(FakeBackend::new(vec![safari])));
+        let (dir, store) = store();
+        let (hd, tall) = (FrameSize::new(1920, 1080), FrameSize::new(1080, 1920));
+        create_profile(&studio, &store, "Podcast", false).unwrap();
+        add_input(&studio, &store, id).unwrap();
+        set_frame_size(&studio, &store, id, Some(hd)).unwrap();
+        let copy = create_profile(&studio, &store, "Shorts", true).unwrap();
+        assert_eq!(copy.inputs[0].size, Some(hd), "a copy starts the same");
+        set_frame_size(&studio, &store, id, Some(tall)).unwrap();
+
+        // As after quitting: read from the files again.
+        let store = ProfileStore::new(dir.path());
+        assert_eq!(
+            profiles_state(&studio, &store).unwrap().inputs[0].size,
+            Some(tall)
+        );
+        let podcast = switch_profile(&studio, &store, "Podcast").unwrap();
+        assert_eq!(podcast.inputs[0].size, Some(hd));
+
+        // Not in the middle of a recording: the video can't change size.
+        let out = tempfile::tempdir().unwrap();
+        set_folder(&studio, &store, out.path().to_str().unwrap()).unwrap();
+        start_recording(&studio, &store).unwrap();
+        assert!(set_frame_size(&studio, &store, id, None).is_err());
+        stop_recording(&studio).unwrap();
+        assert_eq!(profiles_state(&studio, &store).unwrap().inputs[0].size, Some(hd));
+    }
+
+    #[test]
+    fn allowing_to_resize_windows() {
+        let opened = std::cell::RefCell::new(Vec::new());
+        let open = |url: &str| {
+            opened.borrow_mut().push(url.to_string());
+            Ok(())
+        };
+        let safari = "app:com.apple.Safari";
+        let with = |p| Studio::new(Box::new(FakeBackend::demo().with_permission(p)));
+        let state = allow_resize(&with(Permission::Granted), safari, true, open);
+        assert_eq!(state.unwrap(), Permission::Granted);
+        let state = allow_resize(&with(Permission::Restricted), safari, true, open);
+        assert_eq!(state.unwrap(), Permission::Restricted);
+        let denied = with(Permission::Denied);
+        assert_eq!(
+            resize_permissions(&denied, &[safari.into()])[safari],
+            Permission::Denied
+        );
+        allow_resize(&denied, safari, false, open).unwrap();
+        assert!(opened.borrow().is_empty(), "macOS's own question is enough");
+        // The button works every time, however often it's clicked.
+        allow_resize(&denied, safari, true, open).unwrap();
+        allow_resize(&denied, safari, true, open).unwrap();
+        if cfg!(target_os = "macos") {
+            assert_eq!(opened.borrow().len(), 2);
+            assert!(opened.borrow()[1].ends_with("Privacy_Automation"));
+        }
+    }
+
+    #[test]
     fn choosing_a_camera_mode() {
         let studio = studio();
         let (_dir, store) = store();
@@ -698,6 +854,7 @@ mod tests {
             on: true,
             audio: false,
             mode: None,
+            size: None,
         });
         store.save(&p).unwrap();
         let view = profiles_state(&studio, &store).unwrap();

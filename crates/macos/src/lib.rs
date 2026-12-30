@@ -12,6 +12,8 @@
 //!   AVFoundation like a camera.
 //! * **Permissions**: camera / microphone via `AVCaptureDevice`, screen via
 //!   CoreGraphics.
+//! * **Resizing windows** to record them in a chosen shape: Apple
+//!   events, which macOS allows per application.
 //! * **Staying awake** while recording: an IOKit power assertion.
 //!
 //! Full-size video never passes through Rust code: it goes straight from the
@@ -42,6 +44,8 @@ pub mod runloop;
 mod screen;
 #[cfg(target_os = "macos")]
 mod util;
+#[cfg(target_os = "macos")]
+mod window;
 
 #[cfg(target_os = "macos")]
 pub use backend::MacBackend;
@@ -51,7 +55,7 @@ mod backend {
     use tinybooth_core::backend::KeepAwake;
     use tinybooth_core::{Backend, DeviceInfo, DeviceKind, Permission, RecordContext, Result, Source};
 
-    use crate::{awake::Awake, camera, permissions, phone, screen};
+    use crate::{awake::Awake, camera, permissions, phone, screen, window};
 
     /// Cameras and screens on macOS. Microphones are handled by
     /// `tinybooth-audio`.
@@ -107,6 +111,13 @@ mod backend {
             match device.kind {
                 DeviceKind::Screen => screen::app_icon(&device.id),
                 _ => None,
+            }
+        }
+
+        fn resize_permission(&self, device: &DeviceInfo, ask: bool) -> Permission {
+            match screen::bundle_of(&device.id) {
+                Some(bundle) if device.kind == DeviceKind::Screen => window::permission(bundle, ask),
+                _ => Permission::Restricted,
             }
         }
 

@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::device::{DeviceInfo, DeviceKind, VideoMode};
+use crate::device::{DeviceInfo, DeviceKind, FRAME_SIZES, FrameSize, VideoMode};
 use crate::error::{Error, Result};
 use crate::naming::slug;
 use crate::studio::default_output_root;
@@ -86,6 +86,9 @@ pub struct ProfileInput {
     /// Cameras: the resolution and frame rate to record in (`None` = auto).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<VideoMode>,
+    /// Applications and windows: the size to record at (`None` = as it is).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<FrameSize>,
 }
 
 /// A profile input together with the connected device it refers to.
@@ -249,6 +252,7 @@ impl Profile {
                     on: false,
                     audio: false,
                     mode: None,
+                    size: None,
                 });
                 self.inputs.len() - 1
             }
@@ -285,6 +289,11 @@ impl Profile {
         self.input_mut(device, devices).mode = mode;
     }
 
+    /// Record an application or window at `size` (`None` = as it is).
+    pub fn set_size(&mut self, device: &DeviceInfo, devices: &[DeviceInfo], size: Option<FrameSize>) {
+        self.input_mut(device, devices).size = size;
+    }
+
     /// Add a device to this profile, switched on. Already added: just
     /// switched on.
     pub fn add(&mut self, device: &DeviceInfo, devices: &[DeviceInfo]) {
@@ -303,7 +312,7 @@ impl Profile {
     }
 }
 
-/// `device` set up as `input` says: its name, description, audio and mode.
+/// `device` set up as `input` says: its name, description, audio, mode and size.
 fn apply(device: &DeviceInfo, input: &ProfileInput) -> DeviceInfo {
     let mut d = device.clone().with_nickname(input.name.as_deref());
     d.description = input.description.clone();
@@ -311,6 +320,7 @@ fn apply(device: &DeviceInfo, input: &ProfileInput) -> DeviceInfo {
     // A mode this camera doesn't offer (say, the profile came from another
     // Mac) falls back to automatic rather than failing.
     d.video_mode = input.mode.filter(|m| d.modes.contains(m));
+    d.frame_size = input.size.filter(|s| d.can_resize() && FRAME_SIZES.contains(s));
     d
 }
 
@@ -651,6 +661,46 @@ mod tests {
         assert_eq!(long.chars().count(), MAX_DESCRIPTION_LEN);
         p.set_description(&cam0, &devices, Some(" \n"));
         assert_eq!(p.inputs[0].description, None);
+    }
+
+    #[test]
+    fn only_applications_and_windows_get_a_size() {
+        let mut devices = devices();
+        let mut safari = DeviceInfo::new("app:com.apple.Safari", DeviceKind::Screen, "Safari");
+        safari.app = Some("Safari".into());
+        safari.resizable = true;
+        devices.push(safari.clone());
+        let cam0 = devices[0].clone();
+        let (hd, odd) = (FrameSize::new(1920, 1080), FrameSize::new(123, 45));
+        let mut p = Profile::new("Sizes");
+        for device in [&cam0, &safari] {
+            p.add(device, &devices);
+            p.set_size(device, &devices, Some(hd));
+        }
+        let sizes = |p: &Profile, devices: &[DeviceInfo]| -> Vec<_> {
+            p.recording_devices(devices)
+                .unwrap()
+                .iter()
+                .map(|d| d.frame_size)
+                .collect()
+        };
+        assert_eq!(sizes(&p, &devices), [None, Some(hd)]);
+        // An update of the application may stop letting others resize it.
+        devices.last_mut().unwrap().resizable = false;
+        assert_eq!(p.recording_devices(&devices).unwrap()[1].frame_size, None);
+        devices.last_mut().unwrap().resizable = true;
+        // Someone's own edit of the file.
+        p.set_size(&safari, &devices, Some(odd));
+        assert_eq!(sizes(&p, &devices), [None, None], "not offered: as it is");
+    }
+
+    #[test]
+    fn profiles_from_before_sizes_still_open() {
+        let json = r#"{ "name": "Old", "inputs": [
+            { "kind": "screen", "device_id": "app:com.apple.Safari", "device_name": "Safari", "on": true } ] }"#;
+        let old: Profile = serde_json::from_str(json).unwrap();
+        assert_eq!(old.inputs[0].size, None);
+        assert!(!serde_json::to_string(&old).unwrap().contains("size"));
     }
 
     #[test]

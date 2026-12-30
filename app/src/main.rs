@@ -8,12 +8,13 @@ mod commands;
 mod recorder;
 mod remote;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use tauri::{Emitter, Manager, RunEvent, State, WindowEvent};
 use tinybooth_core::profile::config_dir;
-use tinybooth_core::{DeviceKind, Permission, ProfileStore, Status, Studio, VideoMode};
+use tinybooth_core::{DeviceKind, FrameSize, Permission, ProfileStore, Status, Studio, VideoMode};
 
 use crate::commands::{CmdResult, DeviceView, ProfilesView, ReportView};
 use crate::recorder::Recorder;
@@ -234,6 +235,20 @@ async fn set_camera_mode(
     .await
 }
 
+/// Record an application or window at a chosen size (`null` = as it is).
+#[tauri::command]
+async fn set_frame_size(
+    studio: State<'_, SharedStudio>,
+    profiles: State<'_, SharedProfiles>,
+    id: String,
+    size: Option<FrameSize>,
+) -> CmdResult<ProfilesView> {
+    with_profiles(&studio, &profiles, move |s, p| {
+        commands::set_frame_size(s, p, &id, size)
+    })
+    .await
+}
+
 /// Record (or not) a camera's microphone, or a screen's sound, with its video.
 #[tauri::command]
 async fn set_audio(
@@ -294,6 +309,24 @@ fn permissions(studio: State<'_, SharedStudio>) -> commands::PermissionsView {
 async fn allow_access(studio: State<'_, SharedStudio>, kind: DeviceKind) -> CmdResult<Permission> {
     let studio = studio.inner().clone();
     blocking(move || commands::allow_access(&studio, kind, commands::open_link)).await
+}
+
+/// May Tinybooth resize these applications' windows (no prompts)?
+#[tauri::command]
+async fn resize_permissions(
+    studio: State<'_, SharedStudio>,
+    ids: Vec<String>,
+) -> CmdResult<HashMap<String, Permission>> {
+    let studio = studio.inner().clone();
+    blocking(move || Ok(commands::resize_permissions(&studio, &ids))).await
+}
+
+/// Ask to resize an application's windows, and wait for the answer;
+/// `settings` opens System Settings if it's no.
+#[tauri::command]
+async fn allow_resize(studio: State<'_, SharedStudio>, id: String, settings: bool) -> CmdResult<Permission> {
+    let studio = studio.inner().clone();
+    blocking(move || commands::allow_resize(&studio, &id, settings, commands::open_link)).await
 }
 
 #[tauri::command]
@@ -367,12 +400,15 @@ fn main() {
             set_description,
             set_audio,
             set_camera_mode,
+            set_frame_size,
             add_input,
             forget_input,
             set_folder,
             delete_take,
             permissions,
             allow_access,
+            allow_resize,
+            resize_permissions,
             preview,
             screen_thumbnail,
             app_icon,

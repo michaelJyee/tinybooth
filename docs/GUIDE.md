@@ -96,6 +96,27 @@ maker's virtual camera (such as **Insta360 Virtual Camera**, made by the
 Insta360 Link Controller app) uses that maker's microphone, if exactly one is
 plugged in.
 
+**Video size.** A switched-on application or window has a size picker:
+1920×1080 or 1280×720 (16:9), 1080×1920 (9:16, for Shorts and Reels),
+1080×1080 (square) or 1440×1080 (4:3). Tinybooth resizes the real window to
+that shape and records at exactly that size. **Window's own size** leaves the
+window alone. Good to know:
+
+- macOS asks once per application: "Tinybooth wants to control Safari".
+  Tinybooth only sends it the new size. If you said no, **Allow access…** on
+  the input opens the page of System Settings where you can change that. No
+  restart needed. Without it, the video still has the size you picked, with
+  black bars around the window.
+- Some applications, such as Zoom and Slack, can't be resized by others. Their
+  size picker is greyed out and shows what the video will measure in pixels.
+  Resize the window yourself before you record to change that.
+- A window too big for your screen gets the largest size of that shape that
+  fits, and the video is scaled.
+- Some windows have a smallest or fixed size, and one in full screen can't be
+  resized. The input then says the video gets bars.
+- You can still resize the window yourself. If it has another shape when you
+  start recording, it's put right first.
+
 **Screen audio.** A switched-on screen or application shows a similar box:
 **Record audio from Safari** (or whichever application) records that
 application's sound into its video file, and nothing else's. For a whole
@@ -331,7 +352,8 @@ permission** with an **Allow access…** button: it asks macOS, or, if you
 already said no, opens the right page of System Settings. You can also go
 there yourself: open **System Settings → Privacy & Security**,
 allow the app under **Camera**, **Microphone** or **Screen & System Audio
-Recording**, and restart it. `tinybooth doctor` shows the current state.
+Recording**, and restart it. **Automation** is only needed to record
+windows at a [size you pick](#using-the-app). `tinybooth doctor` shows the current state.
 
 **Allowed, but it still won't record?** macOS may be holding on to the
 permission of an older Tinybooth build. Quit Tinybooth, run

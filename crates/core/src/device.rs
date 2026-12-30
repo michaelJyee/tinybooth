@@ -120,6 +120,78 @@ pub struct DeviceInfo {
     /// Screens only: the title of the one window this records, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window: Option<String>,
+    /// Applications and windows only: the application lets others resize its
+    /// windows, so a [`frame_size`](DeviceInfo::frame_size) can be chosen.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub resizable: bool,
+    /// Applications and windows only: the size to record at. The window is
+    /// resized to that shape if macOS allows. `None` = as big as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame_size: Option<FrameSize>,
+}
+
+/// The size of a recorded application or window, in pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct FrameSize {
+    pub width: u32,
+    pub height: u32,
+}
+
+/// The sizes offered for applications and windows.
+pub const FRAME_SIZES: [FrameSize; 5] = [
+    FrameSize::new(1920, 1080), // 16:9: YouTube, presentations
+    FrameSize::new(1280, 720),
+    FrameSize::new(1080, 1920), // 9:16: Shorts, Reels, TikTok
+    FrameSize::new(1080, 1080), // square posts
+    FrameSize::new(1440, 1080), // 4:3
+];
+
+impl FrameSize {
+    pub const fn new(width: u32, height: u32) -> Self {
+        FrameSize { width, height }
+    }
+
+    /// Its shape in whole numbers, 16 and 9 say, and how many times bigger
+    /// this is.
+    fn shape(self) -> (u32, u32, u32) {
+        let (mut a, mut b) = (self.width, self.height);
+        while b != 0 {
+            (a, b) = (b, a % b);
+        }
+        (self.width / a, self.height / a, a)
+    }
+
+    /// The biggest size of exactly this shape that is no bigger than this
+    /// one and fits in `(width, height)`.
+    pub fn fit_shape_in(self, (width, height): (u32, u32)) -> (u32, u32) {
+        let (w, h, most) = self.shape();
+        let times = most.min(width / w).min(height / h).max(1);
+        (w * times, h * times)
+    }
+
+    /// The smallest size of exactly this shape that `(width, height)` fits in.
+    pub fn shape_around(self, (width, height): (u32, u32)) -> (u32, u32) {
+        let (w, h, _) = self.shape();
+        let times = width.div_ceil(w).max(height.div_ceil(h)).max(1);
+        (w * times, h * times)
+    }
+
+    /// Does something `(width, height)` big fill this frame, leaving no bars
+    /// worth mentioning? (Some windows only come in steps, like a terminal's
+    /// whole characters.)
+    pub fn is_filled_by(self, (width, height): (f64, f64)) -> bool {
+        if width <= 0.0 || height <= 0.0 {
+            return false;
+        }
+        let shape = f64::from(self.width) / f64::from(self.height);
+        (width / height / shape - 1.0).abs() < 0.015
+    }
+}
+
+impl fmt::Display for FrameSize {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}×{}", self.width, self.height)
+    }
 }
 
 /// A camera's resolution and frame rate, e.g. 1920×1080 at 30 fps.
@@ -182,7 +254,15 @@ impl DeviceInfo {
             video_mode: None,
             app: None,
             window: None,
+            resizable: false,
+            frame_size: None,
         }
+    }
+
+    /// Can this be recorded at a chosen size? Most applications and windows
+    /// can; a whole display is as big as it is.
+    pub fn can_resize(&self) -> bool {
+        self.kind == DeviceKind::Screen && self.resizable
     }
 
     /// Is this the screen of a plugged-in iPhone or iPad?
@@ -415,6 +495,34 @@ mod tests {
         let mut two = mics.clone();
         two.push(("usb-insta-2".into(), "Insta360 Link".into()));
         assert_eq!(camera_mic("Insta360 Virtual Camera", &two, ""), None);
+    }
+
+    #[test]
+    fn frame_sizes_keep_their_shape_on_small_screens() {
+        let hd = FrameSize::new(1920, 1080);
+        assert_eq!(hd.fit_shape_in((2560, 1400)), (1920, 1080), "fits as it is");
+        assert_eq!(hd.fit_shape_in((1512, 900)), (1504, 846), "MacBook, exactly 16:9");
+        let tall = FrameSize::new(1080, 1920);
+        assert_eq!(tall.fit_shape_in((2560, 1360)), (765, 1360));
+        assert_eq!(hd.fit_shape_in((0, 0)), (16, 9), "never nothing");
+        // A window that won't go below 1400 points wide.
+        let small = FrameSize::new(1280, 720);
+        assert_eq!(small.shape_around((1400, 720)), (1408, 792));
+        assert_eq!(small.shape_around((1280, 720)), (1280, 720));
+        for size in FRAME_SIZES {
+            let (w, h) = size.fit_shape_in((1512, 900));
+            assert_eq!(w * size.height, h * size.width, "{size} keeps its shape");
+            assert!(size.is_filled_by((f64::from(w), f64::from(h))));
+        }
+    }
+
+    #[test]
+    fn a_frame_is_filled_by_its_own_shape() {
+        let hd = FrameSize::new(1920, 1080);
+        assert!(hd.is_filled_by((960.0, 540.0)));
+        assert!(hd.is_filled_by((1918.0, 1073.0)), "a terminal, a few points off");
+        assert!(!hd.is_filled_by((1440.0, 900.0)), "16:10");
+        assert!(!hd.is_filled_by((0.0, 0.0)));
     }
 
     #[test]

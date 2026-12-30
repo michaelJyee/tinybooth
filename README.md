@@ -102,6 +102,8 @@ connect.
 
 - **Screens, apps, single windows or a plugged-in iPhone**, each recorded to
   its own file, with its sound if you like.
+- **Windows in the size you need:** 1080p, vertical or square. Tinybooth
+  resizes the window for you.
 - **Profiles** remember your inputs, their names and where recordings go.
 - **A health light for every input** shows trouble while you can still fix it.
 - **Your phone as a [remote](#use-your-phone-as-a-remote).** Scan a code to

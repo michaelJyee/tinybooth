@@ -10,6 +10,9 @@
 //   #delete                         record, stop, then press "Delete take"
 //   #add                            open the "Add Camera" menu
 //   #noperm                         macOS hasn't allowed screen recording
+//   #noresize                       the user said no to resizing windows (the button
+//                                   "Allow access…" allows it)
+//   #bars                           windows can't take the size chosen for them
 //   #replugged                      with #podcast: cam1 has another id than the saved one
 //                                   (for the list only: recording still wants the saved id)
 //   #slow=8000                      devices take 8 s to open
@@ -64,6 +67,9 @@
       [3840, 2160, [30, 25, 24]], [1920, 1440, [30]], [1920, 1080, [60, 30, 25, 24]],
       [1080, 1920, [30]], [1280, 720, [60, 30]], [640, 480, [30]],
     ].flatMap(([width, height, rates]) => rates.map((fps) => ({ width, height, fps }))),
+    // Zoom doesn't let others resize its windows.
+    sizes: !app || app === "zoom.us" ? [] : [[1920, 1080], [1280, 720], [1080, 1920], [1080, 1080], [1440, 1080]]
+      .map(([width, height]) => ({ width, height })),
     label: ({ camera: "cam", microphone: "mic", screen: "screen" })[kind] + index,
   }));
 
@@ -200,6 +206,16 @@
     "####### # ##   # ## #  ### ##  # ",
   ];
   let remoteOn = false;
+  window.mockResizeAsks = []; // for the tests
+  let resizeAllowed = !opts.has("noresize");
+  const mayResize = () => (resizeAllowed ? "granted" : "denied");
+  // How the window of an application fits the size chosen for it.
+  const windowShape = (d) => {
+    const size = profiles[active].inputs.find((i) => i.device_id === d.id)?.size;
+    if (!d.app) return null;
+    const fills = !size || (resizeAllowed && !opts.has("bars"));
+    return { ...(size && fills ? size : { width: 3200, height: 2000 }), fills, refused: !fills && opts.has("bars") };
+  };
   const remoteView = () => (remoteOn ? {
     on: true,
     url: "http://192.168.1.23:8466/#0123456789abcdef0123456789abcdef",
@@ -214,6 +230,7 @@
     select_devices: async ({ ids }) => {
       await new Promise((r) => setTimeout(r, Number(opts.get("slow")) || 300)); // cameras take a moment to open
       armed = ids;
+      window.mockOpened = (window.mockOpened || 0) + 1; // for the tests
       return [];
     },
     set_previews: ({ on }) => { previews = on; return null; },
@@ -284,6 +301,19 @@
       microphone: "granted",
       screen: opts.has("noperm") ? "denied" : "granted",
     }),
+    resize_permissions: ({ ids }) => Object.fromEntries(ids.map((id) => [id, mayResize()])),
+    // Allowed from "System Settings" once that has been opened.
+    allow_resize: ({ settings }) => {
+      window.mockResizeAsks.push(settings);
+      const answer = mayResize();
+      resizeAllowed ||= settings;
+      return answer;
+    },
+    set_frame_size: ({ id, size }) => {
+      const input = profiles[active].inputs.find((i) => i.device_id === id);
+      if (input) input.size = size;
+      return view();
+    },
     allow_access: ({ kind }) => (opts.has("noperm") && kind === "screen" ? "denied" : "granted"),
     set_camera_mode: ({ id, mode }) => {
       const input = profiles[active].inputs.find((i) => i.device_id === id);
@@ -341,6 +371,7 @@
           meter: d.kind === "microphone" ? speech(d) : null,
           health: health(d),
           preview_seq: d.kind !== "microphone" && previews ? seq[d.id] : null,
+          window: windowShape(d),
         };
       }),
     }),

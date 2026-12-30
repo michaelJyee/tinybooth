@@ -80,6 +80,20 @@ pub struct TrackStats {
     pub note: Option<String>,
 }
 
+/// The window an application or window input records. See [`Source::window_shape`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct WindowShape {
+    /// The size of its video in pixels, if it's recorded at the window's own
+    /// size: that of the window now, but no more than 4K.
+    pub width: u32,
+    pub height: u32,
+    /// It has the shape chosen for its video ([`DeviceInfo::frame_size`]), or
+    /// none was chosen. If not, the video gets bars.
+    pub fills: bool,
+    /// We resized it, but it wouldn't take the shape.
+    pub refused: bool,
+}
+
 /// Keeps the computer awake until it is dropped. See [`Backend::keep_awake`].
 pub type KeepAwake = Box<dyn Send>;
 
@@ -121,6 +135,16 @@ pub trait Backend: Send + Sync {
         None
     }
 
+    /// May we resize the windows of the application `device` records? Only
+    /// needed for a chosen size ([`DeviceInfo::frame_size`]) without bars.
+    /// `Restricted` if that application can't be resized by others at all.
+    ///
+    /// With `ask` the OS asks the user if they haven't decided yet, and this
+    /// waits for the answer.
+    fn resize_permission(&self, _device: &DeviceInfo, _ask: bool) -> Permission {
+        Permission::Restricted
+    }
+
     /// Stop the computer from going to sleep on its own, and with `display`
     /// also its display from turning off, until the result is dropped. `None`
     /// if this backend can't.
@@ -159,6 +183,12 @@ pub trait Source: Send {
     /// Sequence number of the newest preview (cheap; no image copy).
     fn preview_seq(&self) -> Option<u64> {
         self.preview().map(|p| p.seq)
+    }
+
+    /// The window being recorded, and whether it fits the size chosen for its
+    /// video. `None` for anything but applications and windows.
+    fn window_shape(&self) -> Option<WindowShape> {
+        None
     }
 
     /// Turn preview images on or off.
@@ -239,6 +269,12 @@ impl Backend for CompositeBackend {
 
     fn app_icon(&self, device: &DeviceInfo) -> Option<Vec<u8>> {
         self.for_kind(device.kind).ok()?.app_icon(device)
+    }
+
+    fn resize_permission(&self, device: &DeviceInfo, ask: bool) -> Permission {
+        self.for_kind(device.kind)
+            .map(|b| b.resize_permission(device, ask))
+            .unwrap_or(Permission::Restricted)
     }
 
     /// The first backend that can keeps the computer awake for all of them.

@@ -214,6 +214,10 @@ impl Backend for FakeBackend {
         self.permission
     }
 
+    fn resize_permission(&self, _device: &DeviceInfo, _ask: bool) -> Permission {
+        self.permission
+    }
+
     fn thumbnail(&self, device: &DeviceInfo) -> Option<Vec<u8>> {
         let index = self.devices.iter().position(|d| d.id == device.id)?;
         test_card(index)

@@ -115,6 +115,93 @@ test("a start from the phone that fails leaves the window ready", async ({ page 
   await expect(page.locator("#record")).toBeEnabled();
 });
 
+const SAFARI = "app:com.apple.Safari";
+const sizeOf = async (page) => (await invoke(page, "profiles_state")).inputs[0].size;
+
+test("records an application at a chosen size", async ({ page }) => {
+  await open(page, `select=${SAFARI}`);
+  const size = page.getByLabel("Video size");
+  await expect(size).toHaveValue("");
+  await size.selectOption("1920x1080");
+  await expect.poll(() => sizeOf(page)).toEqual({ width: 1920, height: 1080 });
+  await expect(size).toHaveValue("1920x1080");
+  await expect(page.locator("[data-allow-resize]")).toHaveCount(0);
+  await expect(page.locator("[data-size-note]")).toBeEmpty();
+
+  await page.locator("#record").click();
+  await expect(page.locator(".track-detail")).toContainText("1920×1080");
+  await page.locator("#record").click();
+  await page.locator("#result-done").click();
+
+  await size.selectOption("");
+  await expect.poll(() => sizeOf(page)).toBeNull();
+});
+
+test("a new size takes effect at once, and each profile has its own", async ({ page }) => {
+  await open(page, `select=${SAFARI}`);
+  const size = page.getByLabel("Video size");
+  const opened = () => page.evaluate(() => window.mockOpened);
+  await expect.poll(opened).toBe(1);
+  await size.selectOption("1920x1080");
+  await expect.poll(opened).toBe(2); // opened again, which resizes the window
+
+  await page.locator("#profile-button").click();
+  await page.locator("[data-menu=duplicate]").click();
+  await page.locator("#dialog-input").fill("Shorts");
+  await page.locator("#dialog-ok").click();
+  await expect(page.locator("#profile-name")).toHaveText("Shorts");
+  await expect(size).toHaveValue("1920x1080");
+  await size.selectOption("1080x1920");
+  await expect.poll(() => sizeOf(page)).toEqual({ width: 1080, height: 1920 });
+  const switchTo = async (name) => {
+    await page.locator("#profile-button").click();
+    await page.locator(`[data-profile="${name}"]`).click();
+  };
+  await switchTo("Default");
+  await expect(size).toHaveValue("1920x1080");
+  await switchTo("Shorts");
+  await expect(size).toHaveValue("1080x1920");
+});
+
+test("only applications and windows have a size to choose", async ({ page }) => {
+  await open(page, "select=fake-screen-0,fake-cam-0");
+  await expect(page.locator("input[data-id]")).toHaveCount(2);
+  await expect(page.getByLabel("Video size")).toHaveCount(0);
+});
+
+test("asks to resize windows, as often as needed", async ({ page }) => {
+  await open(page, `select=${SAFARI}&noresize`);
+  const allow = page.locator("[data-allow-resize]");
+  await expect(allow).toHaveCount(0); // not until it matters
+  const asked = () => page.evaluate(() => window.mockResizeAsks);
+  await page.getByLabel("Video size").selectOption("1080x1920");
+  await expect(allow).toBeVisible();
+  await expect.poll(asked).toEqual([false]); // macOS asks; no System Settings
+  await expect(page.locator("#record")).toBeEnabled(); // it records anyway
+
+  await allow.click();
+  await expect.poll(asked).toEqual([false, true]);
+  // Allowed in System Settings: noticed without a restart.
+  await expect(allow).toHaveCount(0, { timeout: 8000 });
+  expect(await sizeOf(page)).toEqual({ width: 1080, height: 1920 });
+});
+
+test("says when a window can't take the size", async ({ page }) => {
+  await open(page, `select=${SAFARI}&bars`);
+  await page.getByLabel("Video size").selectOption("1280x720");
+  await expect(page.locator("[data-size-note]")).toContainText("Safari didn't take this shape");
+});
+
+test("an application that can't be resized says so, and shows its size", async ({ page }) => {
+  await open(page, "select=app:us.zoom.xos");
+  const size = page.getByLabel("Video size");
+  await expect(size).toBeDisabled();
+  await expect(size).toHaveText("3200×2000 px");
+  await expect(page.locator(".size-note")).toContainText("zoom.us can't be resized automatically.");
+  await expect(page.locator("[data-allow-resize]")).toHaveCount(0); // nothing to allow
+  await expect(page.locator("#record")).toBeEnabled();
+});
+
 test("shows a QR code that can be scanned", async ({ page }) => {
   await open(page);
   await page.locator("#remote-button").click();

@@ -67,6 +67,10 @@ const state = {
   takes: {},
   // macOS permission per kind: "granted", "denied", "not_determined", "restricted".
   permissions: {},
+  // The same per application with a chosen size, for resizing its windows, and
+  // those macOS is asking about right now.
+  resize: {},
+  asking: new Set(),
 };
 
 const $ = (id) => document.getElementById(id);
@@ -299,7 +303,7 @@ function syncSelection({ retry = false } = {}) {
   const devices = selectedDevices();
   const setup = JSON.stringify(devices.map((d) => {
     const input = inputFor(d);
-    return [d.id, !!input.audio, input.mode || null];
+    return [d.id, !!input.audio, input.mode || null, chosenSize(d)];
   }));
   if (setup === state.setup && !retry) return;
   state.setup = setup;
@@ -472,6 +476,7 @@ async function refreshDevices() {
     const devices = await invoke("list_devices");
     // Coming back from System Settings: the permissions may have changed too.
     const permissions = await invoke("permissions");
+    await refreshResize();
     if (state.recording) return;
     const allowed = JSON.stringify(permissions) !== JSON.stringify(state.permissions);
     const changed = JSON.stringify(shownDevices(devices)) !== JSON.stringify(shownDevices(state.devices));
@@ -519,7 +524,9 @@ function describeHealth(device, track) {
   else if (h.rate != null && device.kind === "microphone") parts.push(`${(h.rate / 1000).toFixed(1)} kHz`);
   else if (h.max_rate != null && h.level !== "unknown") {
     // Screens have no steady rate: a new frame only comes when something changes.
-    if (!h.bits_per_second && device.detail) parts.push(device.detail);
+    const size = chosenSize(device);
+    const detail = size ? `${size.width}×${size.height}` : device.detail;
+    if (!h.bits_per_second && detail) parts.push(detail);
     parts.push(`up to ${Math.round(h.max_rate)} fps`);
   }
   if (h.bits_per_second) parts.push(formatBits(h.bits_per_second).replace(" ", "\u00a0")); // kept on one line
@@ -600,6 +607,7 @@ function deviceRow(d) {
         ${on ? savePathHtml(d) : ""}
         ${permissionLine(d)}
         ${on ? modePicker(d) : ""}
+        ${on ? sizePicker(d) : ""}
         ${on ? audioCheck(d) : ""}
       </span>
       ${preview}
@@ -743,6 +751,127 @@ function onModeChange(select) {
     return setCameraMode(id, { width, height, fps });
   }
   if (current) setCameraMode(id, { ...current, fps: Number(select.value) });
+}
+
+// Applications and windows: the size to record at. Tinybooth resizes the
+// window to that shape, which macOS allows per application; without that, or
+// if the window can't, the video has bars around it.
+function sizePicker(device) {
+  if (!device.app) return "";
+  const id = escapeHtml(device.id);
+  const name = escapeHtml(device.app);
+  if (!device.sizes.length) {
+    return `
+      <div class="mode-picker">
+        <select class="mode-select fixed" disabled aria-label="Video size">
+          <option data-window-size="${id}">${windowSize(device)}</option>
+        </select>
+      </div>
+      <div class="size-note"><strong>${name} can't be resized automatically.</strong>
+        To change the video's size, resize its window yourself before you record.</div>`;
+  }
+  const size = chosenSize(device);
+  const options = device.sizes.map(({ width, height }) => {
+    const selected = size && size.width === width && size.height === height ? "selected" : "";
+    return `<option value="${width}x${height}" ${selected}>${width}×${height} · ${aspectName(width, height)}</option>`;
+  }).join("");
+  return `
+    <div class="mode-picker">
+      <select class="mode-select" data-size="${id}" aria-label="Video size" ${state.recording ? "disabled" : ""}
+              title="Resizes the window to this shape and records at this size">
+        <option value="" ${size ? "" : "selected"}>Window's own size</option>
+        ${options}
+      </select>
+    </div>
+    ${size ? `<div data-size-note="${id}">${sizeNote(device)}</div>` : ""}`;
+}
+
+/** The size chosen for an application's video; null = the window's own. */
+function chosenSize(device) {
+  return (device.sizes?.length && inputFor(device)?.size) || null;
+}
+
+/** What the video measures at the window's own size, in pixels. */
+function windowSize(device) {
+  const window = state.tracks[device.id]?.window;
+  return window ? `${window.width}×${window.height} px` : "Window's own size";
+}
+
+/** Why a video of a chosen size will have bars, and what to do about it. */
+function sizeNote(device) {
+  const size = chosenSize(device);
+  const window = state.tracks[device.id]?.window;
+  if (!size || window?.fills) return "";
+  const name = escapeHtml(device.app);
+  const permission = state.resize[device.id];
+  if (state.asking.has(device.id)) {
+    return `<div class="size-note">macOS is asking: click Allow and Tinybooth resizes ${name} for you.</div>`;
+  }
+  if (permission === "denied" || permission === "not_determined") {
+    return `
+      <div class="permission" title="Tinybooth only uses this to resize the window you record.">
+        <span>Tinybooth isn't allowed to resize ${name}, so the video gets bars</span>
+        <button class="allow" data-allow-resize="${escapeHtml(device.id)}">Allow access…</button>
+      </div>`;
+  }
+  if (window?.refused) {
+    return `<div class="size-note">${name} didn't take this shape, so the video gets bars.
+      If it's in full screen, leave that and pick the size again.</div>`;
+  }
+  return "";
+}
+
+function updateSizeNote(device) {
+  const element = document.querySelector(`[data-size-note="${CSS.escape(device.id)}"]`);
+  if (!element) return;
+  const html = sizeNote(device);
+  // Only when it says something else: a button being clicked must stay.
+  if (element.dataset.html === html) return;
+  element.dataset.html = html;
+  element.innerHTML = html;
+}
+
+async function setFrameSize(select) {
+  if (state.recording) return;
+  const id = select.dataset.size;
+  const [width, height] = select.value.split("x").map(Number);
+  const size = select.value ? { width, height } : null;
+  const existing = inputFor(deviceById(id));
+  if (existing) existing.size = size;
+  forgetLive(id); // it opens again, at the new size
+  render();
+  changeProfile("set_frame_size", { id, size });
+  if (size) allowResize(id, { settings: false }); // macOS asks the first time
+}
+
+/**
+ * Let macOS ask to resize an application, and wait for the answer.
+ * `settings`: if it's no, open the page of System Settings to change it.
+ */
+async function allowResize(id, { settings }) {
+  if (state.asking.has(id)) return;
+  state.asking.add(id);
+  // Usually it's allowed already and answers at once: don't flash a note.
+  const note = setTimeout(() => updateSizeNote(deviceById(id)), 400);
+  try {
+    state.resize[id] = await invoke("allow_resize", { id, settings });
+  } catch (e) {
+    showError(e);
+  } finally {
+    clearTimeout(note);
+    state.asking.delete(id);
+    const device = deviceById(id);
+    if (device) updateSizeNote(device);
+  }
+}
+
+/** Look again whether the applications with a chosen size may be resized. */
+async function refreshResize() {
+  const devices = selectedDevices().filter(chosenSize);
+  if (!devices.length) return;
+  const answers = await invoke("resize_permissions", { ids: devices.map((d) => d.id) });
+  Object.assign(state.resize, answers);
+  for (const device of devices) updateSizeNote(device);
 }
 
 // Record sound into the video file: a camera's own microphone, or what a
@@ -942,7 +1071,7 @@ function addSnapshot(id, url) {
 /// "1920×1080", "48 kHz · 1 ch"
 function trackDetail(d) {
   const input = inputFor(d);
-  const mode = input?.mode;
+  const mode = input?.mode || chosenSize(d);
   const detail = mode ? `${mode.width}×${mode.height}` : (d.detail || "").replace(/(\d)x(\d)/g, "$1×$2");
   return d.has_audio && input?.audio ? `${detail} · with audio` : detail;
 }
@@ -1349,6 +1478,8 @@ function removeInput(kind, deviceId) {
 function onToggle(event) {
   const mode = event.target.closest("select[data-res], select[data-fps]");
   if (mode) return onModeChange(mode);
+  const size = event.target.closest("select[data-size]");
+  if (size) return setFrameSize(size);
   const audio = event.target.closest("input[data-audio]");
   if (audio) return setAudio(audio.dataset.audio, audio.checked);
   const input = event.target.closest("input[data-id]");
@@ -1378,6 +1509,8 @@ function onSourcesClick(event) {
   const target = event.target;
   const allow = target.closest("[data-allow]");
   if (allow) return allowAccess(allow.dataset.allow);
+  const resize = target.closest("[data-allow-resize]");
+  if (resize) return allowResize(resize.dataset.allowResize, { settings: true });
   const add = target.closest("[data-action=add]");
   if (add) {
     event.stopPropagation();
@@ -1603,6 +1736,9 @@ function updateRow(device, track) {
     health.querySelector(".health-text").textContent = describeHealth(device, sinceStart(device.id, track));
     health.title = track ? HEALTH_TITLES[level] : "";
   }
+  updateSizeNote(device);
+  const size = document.querySelector(`[data-window-size="${CSS.escape(device.id)}"]`);
+  if (size && size.textContent !== windowSize(device)) size.textContent = windowSize(device);
   const fill = document.querySelector(`[data-meter="${CSS.escape(device.id)}"]`);
   if (fill) {
     const level = track && track.meter != null ? track.meter : 0;
@@ -2008,6 +2144,7 @@ async function init() {
     state.permissions = await invoke("permissions");
     state.profile = await invoke("profiles_state");
     applyProfile(state.profile);
+    await refreshResize();
   } catch (e) {
     showError(e);
     render();

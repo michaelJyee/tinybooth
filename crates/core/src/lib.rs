@@ -40,9 +40,9 @@ pub mod selection;
 pub mod session;
 pub mod studio;
 
-pub use backend::{Backend, CompositeBackend, Permission, RecordContext, Source, TrackStats};
+pub use backend::{Backend, CompositeBackend, Permission, RecordContext, Source, TrackStats, WindowShape};
 pub use clock::{Clock, ManualClock, MonotonicClock, SharedClock};
-pub use device::{DeviceInfo, DeviceKind, VideoMode};
+pub use device::{DeviceInfo, DeviceKind, FRAME_SIZES, FrameSize, VideoMode};
 pub use error::{Error, Result};
 pub use health::{Health, HealthLevel, HealthMeter};
 pub use manifest::{SessionManifest, TrackEntry};

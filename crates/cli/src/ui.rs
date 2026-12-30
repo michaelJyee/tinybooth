@@ -336,6 +336,7 @@ mod tests {
                 ..Default::default()
             },
             preview_seq: None,
+            window: None,
         };
         let tracks = [
             track("cam0", DeviceKind::Camera, None, HealthLevel::Good),

@@ -19,7 +19,7 @@ use std::sync::{Mutex, MutexGuard, TryLockError};
 
 use serde::Serialize;
 
-use crate::backend::{Backend, KeepAwake, Permission, RecordContext, Source};
+use crate::backend::{Backend, KeepAwake, Permission, RecordContext, Source, WindowShape};
 use crate::clock::{MonotonicClock, SharedClock};
 use crate::device::{DeviceInfo, DeviceKind, assign_indices};
 use crate::error::{Error, Result};
@@ -55,6 +55,8 @@ pub struct TrackStatus {
     pub health: Health,
     /// Sequence number of the newest preview image, if there is one.
     pub preview_seq: Option<u64>,
+    /// See [`Source::window_shape`].
+    pub window: Option<WindowShape>,
 }
 
 impl TrackStatus {
@@ -67,6 +69,7 @@ impl TrackStatus {
             meter: source.level().map(meter_fraction),
             health: source.health(),
             preview_seq: source.preview_seq(),
+            window: source.window_shape(),
         }
     }
 }
@@ -410,6 +413,13 @@ pub fn privacy_settings_url(kind: DeviceKind) -> Option<&'static str> {
     })
 }
 
+/// The System Settings page where controlling another application (to
+/// resize its window) is allowed (macOS). See [`Backend::resize_permission`].
+pub fn resize_settings_url() -> Option<&'static str> {
+    cfg!(target_os = "macos")
+        .then_some("x-apple.systempreferences:com.apple.preference.security?Privacy_Automation")
+}
+
 /// Where to go to fix a missing permission.
 pub fn permission_hint(kind: DeviceKind) -> String {
     if cfg!(target_os = "macos") {
@@ -442,9 +452,13 @@ pub fn default_output_root() -> PathBuf {
 }
 
 /// Same device, opened the same way (so an open one can be reused). One
-/// whose audio or mode changed is opened again.
+/// whose audio, mode or size changed is opened again.
 fn same_setup(a: &DeviceInfo, b: &DeviceInfo) -> bool {
-    a.id == b.id && a.kind == b.kind && a.records_audio() == b.records_audio() && a.video_mode == b.video_mode
+    a.id == b.id
+        && a.kind == b.kind
+        && a.records_audio() == b.records_audio()
+        && a.video_mode == b.video_mode
+        && a.frame_size == b.frame_size
 }
 
 /// The permissions needed to open `device`: a camera recording its own
@@ -624,6 +638,21 @@ mod tests {
         studio.select(&cam).unwrap();
         studio.select(&cam).unwrap();
         assert_eq!(log.count("open"), 2, "once more for the new mode, then reused");
+    }
+
+    #[test]
+    fn changing_the_frame_size_reopens_the_application() {
+        let mut safari = DeviceInfo::new("app:com.apple.Safari", DeviceKind::Screen, "Safari");
+        safari.app = Some("Safari".into());
+        safari.resizable = true;
+        let backend = FakeBackend::new(vec![safari.clone()]);
+        let log = backend.log();
+        let studio = Studio::new(Box::new(backend));
+        studio.select(&[safari.clone()]).unwrap();
+        safari.frame_size = Some(crate::FrameSize::new(1920, 1080));
+        studio.select(&[safari.clone()]).unwrap();
+        studio.select(&[safari]).unwrap();
+        assert_eq!(log.count("open"), 2, "once more for the new size, then reused");
     }
 
     #[test]
