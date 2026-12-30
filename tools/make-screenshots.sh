@@ -87,6 +87,16 @@ cat > "$work/add-screen.html" <<HTML
   <iframe src="file://$ui#podcast&phone&addscreen-pick"></iframe><i></i></div>
 HTML
 render add-screen 780 890
+
+# Applications recorded at a chosen size.
+cat > "$work/window-size.html" <<HTML
+<!doctype html>
+<link rel="stylesheet" href="window.css">
+<div class="window" style="left:40px;top:30px;width:700px;height:776px">
+  <iframe src="file://$ui#sizes"></iframe><i></i></div>
+HTML
+render window-size 780 866
+
 # The phone remote: the code on the Mac, then the phone's page before and while
 # recording. The page is the real one, with the Mac's answers made up.
 mkdir "$work/remote"

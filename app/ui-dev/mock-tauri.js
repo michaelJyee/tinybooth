@@ -10,6 +10,8 @@
 //   #delete                         record, stop, then press "Delete take"
 //   #add                            open the "Add Camera" menu
 //   #noperm                         macOS hasn't allowed screen recording
+//   #sizes                          a "Tutorial" profile with a wide and a tall window
+//                                   (for the README picture)
 //   #noresize                       the user said no to resizing windows (the button
 //                                   "Allow access…" allows it)
 //   #bars                           windows can't take the size chosen for them
@@ -111,6 +113,22 @@
     }
     profiles["Screen tutorial"] = { name: "Screen tutorial", folder: "/Users/you/Movies/Tutorials", inputs: [] };
     active = "Podcast";
+  }
+  if (opts.has("sizes")) {
+    const input = (id, name, more) => {
+      const d = devices.find((x) => x.id === id);
+      return { kind: d.kind, device_id: id, device_name: d.name, name, on: true, ...more };
+    };
+    profiles.Tutorial = {
+      name: "Tutorial",
+      folder: "/Users/you/Movies/Tutorial",
+      inputs: [
+        input("fake-mic-0", "Voice"),
+        input("app:com.apple.Keynote", "Slides", { size: { width: 1920, height: 1080 } }),
+        input("app:com.apple.Safari", "Phone version", { size: { width: 1080, height: 1920 } }),
+      ],
+    };
+    active = "Tutorial";
   }
   const slugify = (name) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "device";
   const view = () => {
@@ -248,7 +266,9 @@
     },
     preview: ({ id }) => {
       const d = devices.find((x) => x.id === id);
-      return previews && d && d.kind !== "microphone" && armed.includes(id) ? picture(d) : null;
+      return previews && d && d.kind !== "microphone" && armed.includes(id)
+        ? picture({ ...d, size: resizeAllowed && profiles[active].inputs.find((i) => i.device_id === id)?.size })
+        : null;
     },
     profiles_state: () => view(),
     switch_profile: ({ name }) => { active = name; return view(); },

@@ -120,6 +120,12 @@ window.previewScene = (() => {
     + text(14, 68, 13, "#23252b", "Show notes", 700) + lines(14, 78, [w * 0.52, w * 0.46, w * 0.5, w * 0.3].slice(0, h > 130 ? 4 : 2), "#c3c7cf", 10, 4)
     + rect(w * 0.66, 60, w * 0.27, h > 130 ? 44 : 28, "#dfe8f2", 4));
 
+  // The same page in a tall window.
+  const safariTall = (w, h) => safari(0, 0, w, h) + `<g transform="translate(0 136)">`
+    + lines(14, 0, [w * 0.8, w * 0.74, w * 0.82, w * 0.5], "#c3c7cf", 10, 4)
+    + rect(14, 48, w - 28, 62, "#cfe3da", 4) + circle(w / 2, 79, 14, "#6faa77")
+    + lines(14, 122, [w * 0.78, w * 0.82, w * 0.7, w * 0.76, w * 0.4], "#c3c7cf", 10, 4) + "</g>";
+
   function call(t) {
     const tile = (x, y, bg, who, phase) => `<svg x="${x}" y="${y}" width="138" height="68" viewBox="-69 20 138 88" preserveAspectRatio="xMidYMid slice">
       ${rect(-100, 0, 200, 200, bg)}${person({ ...who, sway: Math.sin(t + phase) * 2 })}</svg>`;
@@ -138,7 +144,10 @@ window.previewScene = (() => {
     const t = Date.now() / 1000;
     const app = device.app;
     const index = Number(device.label.replace(/\D/g, "")); // "cam1" → 1
-    const picture = app === "Keynote" ? keynote(0, 0, 320, 180)
+    const tall = app === "Safari" && device.size && device.size.height > device.size.width;
+    const [w, h] = tall ? [180, 320] : [320, 180];
+    const picture = tall ? safariTall(w, h)
+      : app === "Keynote" ? keynote(0, 0, 320, 180)
       : app === "Notes" ? notes(0, 0, 320, 180)
       : app === "Safari" ? safari(0, 0, 320, 180)
       : app === "zoom.us" ? call(t)
@@ -146,7 +155,7 @@ window.previewScene = (() => {
         ? (index % 2 === 0 ? desktop(keynote(42, 18, 236, 138), "#3d5a98", "#8d5fa8")
           : desktop(notes(20, 24, 160, 122) + safari(128, 40, 172, 112), "#e08e6d", "#6b7fc4"))
         : [hostRoom, guestRoom, wideRoom][index % 3](t);
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 320 180">${picture}</svg>`;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w * 2}" height="${h * 2}" viewBox="0 0 ${w} ${h}">${picture}</svg>`;
     return `data:image/svg+xml,${encodeURIComponent(svg)}`;
   };
 })();

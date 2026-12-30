@@ -63,6 +63,19 @@ Give each input a name ("Host") and a description ("Wide shot of the
 host and guest"). Both go into `session.json`, so whoever edits the recording, person or
 AI agent, knows what's in each file.
 
+### Record an app at the size you need
+
+Switch on an app or a window and pick a size: 1080p, 720p, vertical for Shorts
+and Reels, square or 4:3. Tinybooth resizes the real window to that shape, so
+the video has no black bars. macOS asks once per app.
+
+<p align="center">
+  <img src="docs/images/window-size.png" width="600" alt="Two applications switched on: Keynote recorded at 1920×1080 and Safari, in a tall window, at 1080×1920">
+</p>
+
+Some apps, such as Zoom and Slack, can't be resized automatically. Tinybooth
+says so and shows the size they'll record at.
+
 ### Record your iPhone or iPad
 
 Record the phone's own screen, with nothing to install on it:
@@ -102,8 +115,8 @@ connect.
 
 - **Screens, apps, single windows or a plugged-in iPhone**, each recorded to
   its own file, with its sound if you like.
-- **Windows in the size you need:** 1080p, vertical or square. Tinybooth
-  resizes the window for you.
+- **Windows in the [size you need](#record-an-app-at-the-size-you-need):**
+  1080p, vertical or square. Tinybooth resizes the window for you.
 - **Profiles** remember your inputs, their names and where recordings go.
 - **A health light for every input** shows trouble while you can still fix it.
 - **Your phone as a [remote](#use-your-phone-as-a-remote).** Scan a code to
