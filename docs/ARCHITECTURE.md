@@ -342,7 +342,9 @@ using the system's own web view, and lets its JavaScript call Rust functions.
   (`list_devices`, `select_devices`, `start_recording`, `stop_recording`,
   `status`, `preview`, `set_previews`, and the profile commands
   `profiles_state`, `switch_profile`, `create_profile`, `set_input`, …).
-  Profile commands share one lock, so edits happen one at a time. It also
+  Profile commands share one lock, so edits happen one at a time. Opening
+  devices doesn't hold it: that can take seconds, and you can keep changing
+  the list meanwhile. It also
   makes sure quitting during a recording finishes the files first.
 - `src/commands.rs`: what those commands do, as plain testable functions.
 - `tauri.conf.json`: window size, app name, bundle settings.

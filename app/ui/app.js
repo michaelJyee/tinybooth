@@ -48,9 +48,14 @@ const state = {
   lastReport: null,
   poll: null,
   polling: false,
-  // Profile changes and device switching run one at a time, in order.
+  // Profile changes run one at a time, in order.
   chain: Promise.resolve(),
   pending: 0,
+  // Opening devices can take many seconds (a phone that doesn't answer), so
+  // it runs beside the profile changes. See syncSelection().
+  opening: null, // a promise while devices are being opened
+  wanted: null, // the ids to switch on next, if that changed meanwhile
+  setup: "[]", // what was last asked for
   // Which input is being renamed (device id), if any.
   editing: null,
   // Latest per-device status and preview, so re-rendering doesn't flicker.
@@ -251,9 +256,27 @@ function applyProfile(view) {
   syncSelection();
 }
 
+/**
+ * Get the profile from Rust in turn, and apply it. With more changes waiting,
+ * only the last answer is applied: an earlier one would briefly undo what the
+ * window already shows (say, bring back a row that was just removed).
+ */
+function fetchProfile(command, args) {
+  return queue(async () => {
+    let view;
+    try {
+      view = await invoke(command, args);
+    } catch (e) {
+      showError(e);
+      view = await invoke("profiles_state"); // show what is really saved
+    }
+    if (state.pending === 1) applyProfile(view);
+  });
+}
+
 /** Ask Rust to change the profile with `command`, then apply the result. */
 function changeProfile(command, args) {
-  return queue(async () => applyProfile(await invoke(command, args)));
+  return fetchProfile(command, args);
 }
 
 function renderProfile() {
@@ -264,13 +287,36 @@ function renderProfile() {
 }
 
 // Open the switched-on devices (for preview + health) and close the others.
-function syncSelection() {
-  const ids = selectedDevices().map((d) => d.id);
-  queue(async () => {
-    const problems = await invoke("select_devices", { ids });
-    if (problems.length) showError(problems.join("\n"));
-  });
+// Does nothing if the same devices were already asked for, set up the same
+// way, so a device that won't open isn't tried again on every redraw.
+function syncSelection({ retry = false } = {}) {
   ensurePolling();
+  const devices = selectedDevices();
+  const setup = JSON.stringify(devices.map((d) => {
+    const input = inputFor(d);
+    return [d.id, !!input.audio, input.mode || null];
+  }));
+  if (setup === state.setup && !retry) return;
+  state.setup = setup;
+  state.wanted = devices.map((d) => d.id);
+  if (!state.opening) state.opening = openWanted();
+}
+
+/** Open what's wanted; if that changes meanwhile, go again with the newest. */
+async function openWanted() {
+  while (state.wanted) {
+    const ids = state.wanted;
+    state.wanted = null;
+    try {
+      const problems = await invoke("select_devices", { ids });
+      // Not worth telling if the user has already changed something.
+      if (problems.length && !state.wanted) showError(problems.join("\n"));
+    } catch (e) {
+      if (!state.wanted) state.setup = null; // try again next time
+      showError(e);
+    }
+  }
+  state.opening = null;
 }
 
 function forgetLive(id) {
@@ -406,6 +452,14 @@ function ask({ title, text = "", value = "", placeholder = "", ok = "OK", danger
 const DEVICE_CHECK_EVERY_MS = 3000;
 let checkingDevices = false;
 
+/// The devices that matter to the list: all but the applications and windows
+/// that aren't in the profile. Those come, go and change title all the time.
+function shownDevices(devices) {
+  const inputs = state.profile?.inputs || [];
+  return devices.filter((d) => !d.app || inputs.some((i) => i.kind === d.kind
+    && (i.device_id === d.id || i.connected === d.id || i.device_name === d.name)));
+}
+
 async function refreshDevices() {
   if (state.recording || state.busy || checkingDevices) return;
   checkingDevices = true;
@@ -413,13 +467,15 @@ async function refreshDevices() {
     const devices = await invoke("list_devices");
     // Coming back from System Settings: the permissions may have changed too.
     const permissions = await invoke("permissions");
-    const changed = JSON.stringify(devices) !== JSON.stringify(state.devices)
-      || JSON.stringify(permissions) !== JSON.stringify(state.permissions);
-    if (!changed || state.recording) return;
+    if (state.recording) return;
+    const allowed = JSON.stringify(permissions) !== JSON.stringify(state.permissions);
+    const changed = JSON.stringify(shownDevices(devices)) !== JSON.stringify(shownDevices(state.devices));
     state.devices = devices;
     state.permissions = permissions;
+    if (!changed && !allowed) return;
     // Which inputs are connected may have changed: ask for the profile again.
-    await queue(async () => applyProfile(await invoke("profiles_state")));
+    if (allowed) state.setup = null; // what couldn't be opened may work now
+    await fetchProfile("profiles_state");
   } catch {
     /* tried again shortly */
   } finally {
@@ -450,7 +506,7 @@ function checkDevicesNow() {
 
 // "30 fps · 8.1 Mb/s · 2 drops" — what a switched-on device is doing.
 function describeHealth(device, track) {
-  if (!track) return state.pending ? "Opening…" : "Couldn't open";
+  if (!track) return state.pending || state.opening ? "Opening…" : "Couldn't open";
   const h = track.health;
   const parts = [];
   if (h.reason) parts.push(capitalize(h.reason));
@@ -468,7 +524,7 @@ function describeHealth(device, track) {
 }
 
 function healthLevel(track) {
-  if (!track) return state.pending ? "unknown" : "dropping";
+  if (!track) return state.pending || state.opening ? "unknown" : "dropping";
   return track.health.level;
 }
 
@@ -573,7 +629,7 @@ async function allowAccess(kind) {
     state.permissions[kind] = await invoke("allow_access", { kind });
     if (state.permissions[kind] === "granted") {
       render();
-      syncSelection();
+      syncSelection({ retry: true });
     } else {
       const restart = kind === "screen" ? " Then quit and reopen Tinybooth." : "";
       $("dock-sub").textContent = `Allow Tinybooth in System Settings.${restart}`;
@@ -1249,6 +1305,10 @@ function addInput(device) {
 function removeInput(kind, deviceId) {
   if (state.recording) return;
   forgetLive(deviceId);
+  // Take the row away straight away; Rust's answer follows.
+  state.profile.inputs = state.profile.inputs.filter(
+    (i) => !(i.kind === kind && (i.device_id === deviceId || i.connected === deviceId)));
+  render();
   changeProfile("forget_input", { kind, deviceId });
 }
 
@@ -1414,6 +1474,7 @@ async function start() {
   updateDock();
   try {
     await state.chain; // let earlier profile changes land first
+    await state.opening; // and devices finish opening
     await invoke("start_recording");
     state.takes = {}; // each take's tracks start empty
     state.recording = true;

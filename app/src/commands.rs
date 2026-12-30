@@ -113,18 +113,28 @@ pub fn list_devices(studio: &Studio) -> CmdResult<Vec<DeviceView>> {
         .collect())
 }
 
-/// Switch on exactly these devices (opening cameras for preview and health,
-/// closing the rest). Returns one message per device that couldn't be opened.
-pub fn select_devices(studio: &Studio, store: &ProfileStore, ids: &[String]) -> CmdResult<Vec<String>> {
-    // Set up as the profile says (e.g. camera audio). Devices unplugged since
-    // the list was shown are simply skipped.
+/// These devices, set up as the profile says (e.g. camera audio). Devices
+/// unplugged since the list was shown are simply skipped.
+pub fn devices_to_select(
+    studio: &Studio,
+    store: &ProfileStore,
+    ids: &[String],
+) -> CmdResult<Vec<DeviceInfo>> {
     let profile = store.active().map_err(err)?;
-    let devices: Vec<DeviceInfo> = profile
+    Ok(profile
         .name_devices(&studio.devices().map_err(err)?)
         .into_iter()
         .filter(|d| ids.contains(&d.id))
-        .collect();
-    let problems = studio.select(&devices).map_err(err)?;
+        .collect())
+}
+
+/// Switch on exactly these devices (opening cameras for preview and health,
+/// closing the rest). Returns one message per device that couldn't be opened.
+///
+/// This can take many seconds, so it doesn't use the profiles: they can be
+/// changed meanwhile.
+pub fn select_devices(studio: &Studio, devices: &[DeviceInfo]) -> CmdResult<Vec<String>> {
+    let problems = studio.select(devices).map_err(err)?;
     Ok(problems.iter().map(err).collect())
 }
 
@@ -315,15 +325,17 @@ pub fn add_input(studio: &Studio, store: &ProfileStore, id: &str) -> CmdResult<P
     })
 }
 
-/// Remove an input (connected or not) from the current profile.
+/// Remove an input (connected or not) from the current profile. `device_id`
+/// is the saved id or the connected device's: they differ for a device that
+/// was found again by its name.
 pub fn forget_input(
     studio: &Studio,
     store: &ProfileStore,
     kind: DeviceKind,
     device_id: &str,
 ) -> CmdResult<ProfilesView> {
-    edit_profile(studio, store, |profile, _| {
-        profile.remove(kind, device_id);
+    edit_profile(studio, store, |profile, devices| {
+        profile.remove(kind, device_id, devices);
         Ok(())
     })
 }
@@ -478,6 +490,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = ProfileStore::new(dir.path());
         (dir, store)
+    }
+
+    fn select(studio: &Studio, store: &ProfileStore, ids: &[String]) -> CmdResult<Vec<String>> {
+        select_devices(studio, &devices_to_select(studio, store, ids)?)
     }
 
     #[test]
@@ -674,6 +690,22 @@ mod tests {
     }
 
     #[test]
+    fn a_device_found_again_by_name_can_be_removed() {
+        let studio = studio();
+        let (_dir, store) = store();
+        add_input(&studio, &store, "fake-cam-1").unwrap();
+        // It had another id when it was added (say, another USB port).
+        let mut p = store.active().unwrap();
+        p.inputs[0].device_id = "old-port".into();
+        store.save(&p).unwrap();
+        let view = profiles_state(&studio, &store).unwrap();
+        assert_eq!(view.inputs[0].connected.as_deref(), Some("fake-cam-1"));
+
+        let view = forget_input(&studio, &store, DeviceKind::Camera, "fake-cam-1").unwrap();
+        assert!(view.inputs.is_empty());
+    }
+
+    #[test]
     fn camera_audio_is_saved_and_only_offered_for_cameras_with_a_mic() {
         let studio = studio();
         let (_dir, store) = store();
@@ -692,7 +724,7 @@ mod tests {
 
         // Switched on, it's opened with its audio.
         set_input(&studio, &store, "fake-cam-1", Some(true), None).unwrap();
-        select_devices(&studio, &store, &["fake-cam-1".to_string()]).unwrap();
+        select(&studio, &store, &["fake-cam-1".to_string()]).unwrap();
         let out = tempfile::tempdir().unwrap();
         set_folder(&studio, &store, out.path().to_str().unwrap()).unwrap();
         start_recording(&studio, &store).unwrap();
@@ -745,7 +777,7 @@ mod tests {
             "fake-mic-0".to_string(),
             "unplugged".to_string(),
         ];
-        assert!(select_devices(&studio, &store, &ids).unwrap().is_empty());
+        assert!(select(&studio, &store, &ids).unwrap().is_empty());
         let status = serde_json::to_value(studio.status()).unwrap();
         let tracks = status["tracks"].as_array().unwrap();
         assert_eq!(tracks.len(), 2);
@@ -757,7 +789,7 @@ mod tests {
         assert!(url.starts_with("data:image/jpeg;base64,/9j/"), "JPEG magic bytes");
         assert!(preview(&studio, "fake-mic-0").is_none());
 
-        select_devices(&studio, &store, &[]).unwrap();
+        select(&studio, &store, &[]).unwrap();
         assert!(studio.status().tracks.is_empty());
     }
 

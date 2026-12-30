@@ -83,6 +83,9 @@ pub struct Studio {
     backend: Box<dyn Backend>,
     clock: SharedClock,
     previews: AtomicBool,
+    /// From the moment a recording is asked for until its files are finished.
+    /// Kept beside `state` so that asking never waits for devices to open.
+    recording: AtomicBool,
     state: Mutex<State>,
 }
 
@@ -97,6 +100,7 @@ impl Studio {
             backend,
             clock,
             previews: AtomicBool::new(false),
+            recording: AtomicBool::new(false),
             state: Mutex::new(State::default()),
         }
     }
@@ -247,8 +251,21 @@ impl Studio {
         if state.session.is_some() {
             return Err(Error::AlreadyRecording);
         }
+        self.recording.store(true, Ordering::Relaxed);
+        let started = self.begin(&mut state, devices, root, profile);
+        self.recording.store(started.is_ok(), Ordering::Relaxed);
+        started
+    }
+
+    fn begin(
+        &self,
+        state: &mut State,
+        devices: &[DeviceInfo],
+        root: &Path,
+        profile: Option<String>,
+    ) -> Result<PathBuf> {
         self.ensure_permissions(devices)?;
-        if let Some(problem) = self.arm(&mut state, devices).into_iter().next() {
+        if let Some(problem) = self.arm(state, devices).into_iter().next() {
             return Err(problem);
         }
         let sources = std::mem::take(&mut state.armed);
@@ -272,11 +289,13 @@ impl Studio {
         let mut session = state.session.take().ok_or(Error::NotRecording)?;
         let report = session.finish();
         state.armed = session.into_sources();
+        self.recording.store(false, Ordering::Relaxed);
         report
     }
 
+    /// Never waits, even while devices are being opened.
     pub fn is_recording(&self) -> bool {
-        self.lock().session.is_some()
+        self.recording.load(Ordering::Relaxed)
     }
 
     /// The folder being recorded into, if recording.
@@ -730,6 +749,7 @@ mod tests {
         let studio = studio();
         let _held = studio.state.lock().unwrap();
         assert!(studio.status().busy);
+        assert!(!studio.is_recording(), "doesn't wait either");
     }
 
     #[test]

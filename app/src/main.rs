@@ -165,10 +165,13 @@ async fn select_devices(
     profiles: State<'_, SharedProfiles>,
     ids: Vec<String>,
 ) -> CmdResult<Vec<String>> {
-    with_profiles(&studio, &profiles, move |s, p| {
-        commands::select_devices(s, p, &ids)
+    let devices = with_profiles(&studio, &profiles, move |s, p| {
+        commands::devices_to_select(s, p, &ids)
     })
-    .await
+    .await?;
+    // The profile lock is free again while the devices open.
+    let studio = studio.inner().clone();
+    blocking(move || commands::select_devices(&studio, &devices)).await
 }
 
 /// Add a connected device to the current profile, switched on.

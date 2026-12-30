@@ -10,6 +10,9 @@
 //   #delete                         record, stop, then press "Delete take"
 //   #add                            open the "Add Camera" menu
 //   #noperm                         macOS hasn't allowed screen recording
+//   #replugged                      with #podcast: cam1 has another id than the saved one
+//                                   (for the list only: recording still wants the saved id)
+//   #slow=8000                      devices take 8 s to open
 //   #menu                           open the profile menu after loading
 //   #record                         start recording right after loading
 //   #fast=20                        recordings run 20 times as fast (to fill the tracks)
@@ -88,6 +91,7 @@
         { kind: "camera", device_id: "gone", device_name: "Old Webcam", name: "Wide shot", on: false },
       ],
     };
+    if (opts.has("replugged")) profiles.Podcast.inputs[1].device_id = "old-port";
     if (opts.has("hero")) {
       profiles.Podcast.inputs[1].audio = false;
       profiles.Podcast.inputs.push(input("fake-screen-0", "Slides"));
@@ -103,7 +107,8 @@
       folder: p.folder,
       all: Object.keys(profiles).sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase())),
       inputs: p.inputs.map((i) => {
-        const d = devices.find((x) => x.id === i.device_id);
+        const d = devices.find((x) => x.id === i.device_id)
+          || devices.find((x) => x.kind === i.kind && x.name === i.device_name); // replugged
         const file = d && `${d.label}-${slugify(i.name || d.name)}.${d.kind === "microphone" ? "wav" : "mov"}`;
         return { ...i, connected: d ? d.id : null, file: file || null };
       }),
@@ -154,7 +159,7 @@
   const commands = {
     list_devices: () => devices,
     select_devices: async ({ ids }) => {
-      await new Promise((r) => setTimeout(r, 300)); // cameras take a moment to open
+      await new Promise((r) => setTimeout(r, Number(opts.get("slow")) || 300)); // cameras take a moment to open
       armed = ids;
       return [];
     },
@@ -249,7 +254,8 @@
     },
     forget_input: ({ kind, deviceId }) => {
       const p = profiles[active];
-      p.inputs = p.inputs.filter((i) => !(i.kind === kind && i.device_id === deviceId));
+      const connected = view().inputs.map((i) => i.connected);
+      p.inputs = p.inputs.filter((i, n) => !(i.kind === kind && (i.device_id === deviceId || connected[n] === deviceId)));
       return view();
     },
     set_folder: ({ folder }) => { profiles[active].folder = folder; return view(); },

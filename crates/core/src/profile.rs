@@ -272,10 +272,15 @@ impl Profile {
         self.set_on(device, devices, true);
     }
 
-    /// Remove an input (connected or not) from this profile.
-    pub fn remove(&mut self, kind: DeviceKind, device_id: &str) {
-        self.inputs
-            .retain(|i| !(i.kind == kind && i.device_id == device_id));
+    /// Remove an input (connected or not) from this profile, by its saved id
+    /// or the id of the connected device it refers to.
+    pub fn remove(&mut self, kind: DeviceKind, device_id: &str, devices: &[DeviceInfo]) {
+        let mut matches = self.matches(devices).into_iter();
+        self.inputs.retain(|i| {
+            let connected = matches.next().flatten().map(|p| &devices[p].id);
+            let same = i.device_id == device_id || connected.is_some_and(|id| id == device_id);
+            !(i.kind == kind && same)
+        });
     }
 }
 
@@ -654,7 +659,7 @@ mod tests {
         p.set_on(&mic1, &devices, false);
         p.add(&mic1, &devices);
         assert!(p.inputs[0].on);
-        p.remove(DeviceKind::Microphone, &mic1.id);
+        p.remove(DeviceKind::Microphone, &mic1.id, &devices);
         assert!(p.inputs.is_empty());
     }
 
