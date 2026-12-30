@@ -76,14 +76,40 @@ Record the phone's own screen, with nothing to install on it:
 Hold the phone the way you want it (upright or sideways) before you start.
 Not showing up? See the [guide](docs/GUIDE.md#using-the-app).
 
+### Use your phone as a remote
+
+Start and stop from across the room, with no app to install:
+
+1. Click **Phone remote** at the bottom of the window.
+2. Scan the code with your phone's camera and open the link. Both need to be
+   on the same Wi-Fi.
+3. Tap **Record**. To stop, hold **Stop** for a moment.
+
+<p align="center">
+  <img src="docs/images/phone-remote.png" alt="The Phone remote window on the Mac with a QR code to scan, next to the page it opens on a phone: ready to record, then recording with the time, every input's health and a Stop button">
+</p>
+
+The phone warns you if an input has trouble, tells you when your files are
+saved, and never pretends to know more than it does: if it loses the Wi-Fi, your
+Mac simply keeps recording.
+
+<p align="center">
+  <img src="docs/images/phone-states.png" width="720" alt="The phone while recording, with a warning that the guest's mic is dropping audio; after a take, with 4 files saved; and out of reach of the Mac, saying that a recording would still be going">
+</p>
+
+It's a page served by your own Mac, so nothing goes through the internet, and
+your recordings can't be reached from it. Safari says "Not Secure"; the
+[guide](docs/GUIDE.md#phone-remote) explains why, and what to do if it can't
+connect.
+
 ## Features
 
 - **Screens, apps, single windows or a plugged-in iPhone**, each recorded to
   its own file, with its sound if you like.
 - **Profiles** remember your inputs, their names and where recordings go.
 - **A health light for every input** shows trouble while you can still fix it.
-- **Your phone as a remote.** Scan a code to start and stop over Wi-Fi, no app
-  needed.
+- **Your phone as a [remote](#use-your-phone-as-a-remote).** Scan a code to
+  start and stop over Wi-Fi, no app needed.
 - **Easy to sync.** Every track is timed against one shared clock.
 - **Light on your Mac.** Video is encoded in hardware.
 - **Crash-tolerant.** A crash or power cut loses seconds, not the session.
