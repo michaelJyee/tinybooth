@@ -356,6 +356,7 @@ mod tests {
         let entry = |label: &str, file: &str, offset: Option<f64>, error: Option<&str>| TrackEntry {
             label: label.into(),
             name: None,
+            description: None,
             kind: DeviceKind::Camera,
             device_name: "x".into(),
             device_id: "x".into(),

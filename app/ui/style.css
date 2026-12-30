@@ -359,6 +359,20 @@ main {
   user-select: text;
 }
 
+/* What an input shows or hears, under its name. */
+.description {
+  display: block;
+  margin: 1px 0 2px;
+  font-size: 12px;
+  line-height: 16px;
+  text-align: left;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.description.empty { color: var(--muted); opacity: 0.8; }
+button.description:hover { text-decoration: underline; text-underline-offset: 2px; }
+.name-edit.description-edit { display: block; max-width: 420px; margin: 2px 0 3px -7px; font-size: 12px; }
+
 /* An input saved in the profile whose device isn't plugged in. */
 .row.missing .row-text { opacity: 0.6; }
 .row.missing .switch { opacity: 0.4; }
@@ -1004,6 +1018,7 @@ button.result-row:hover { background: var(--bg); }
 .result-pic svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
 .result-pic canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .result-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.result-description { font-size: 12px; line-height: 17px; overflow-wrap: anywhere; }
 .result-file { font-size: 12px; line-height: 17px; color: var(--muted); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .result-outcome { display: flex; align-items: baseline; gap: 6px; font-size: 12px; line-height: 17px; color: var(--muted); }
 .result-play {

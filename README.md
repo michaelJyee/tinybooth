@@ -56,8 +56,12 @@ and uninstalling, or download the zip from
   mic0-host.wav
   mic1-guest.wav
   screen0-slides.mov
-  session.json        ← when each track started, to line them up
+  session.json        ← what each file is and when it started, to line them up
 ```
+
+Give each input a name ("Host") and a description ("Wide shot of the
+host and guest"). Both go into `session.json`, so whoever edits the recording, person or
+AI agent, knows what's in each file.
 
 ### Record your iPhone or iPad
 

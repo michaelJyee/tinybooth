@@ -16,7 +16,8 @@
 //! ```
 //!
 //! An input's `name` ends up in the file name (`cam0-host.mov`) and in
-//! `session.json`. Inputs are found again by their system id, or, if that
+//! `session.json`; its optional `description` ("Wide shot of both hosts") only
+//! in the latter. Inputs are found again by their system id, or, if that
 //! changed (a USB camera plugged into another port, say), by their device
 //! name. See [`Profile::resolve`].
 //!
@@ -40,6 +41,8 @@ pub const CONFIG_ENV: &str = "TINYBOOTH_CONFIG_DIR";
 pub const DEFAULT_NAME: &str = "Default";
 /// Longest allowed profile or input name.
 pub const MAX_NAME_LEN: usize = 60;
+/// Longest allowed input description.
+pub const MAX_DESCRIPTION_LEN: usize = 300;
 
 fn format_version() -> u32 {
     FORMAT_VERSION
@@ -69,6 +72,10 @@ pub struct ProfileInput {
     /// The user's name for it, e.g. "Host".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// What it shows or hears, for whoever edits the recording, e.g. "Wide
+    /// shot of both hosts".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     /// Switched on (recorded) in this profile.
     #[serde(default)]
     pub on: bool,
@@ -93,6 +100,12 @@ pub struct ResolvedInput {
 pub fn clean_name(name: &str) -> Option<String> {
     let name = name.trim();
     (!name.is_empty()).then(|| name.chars().take(MAX_NAME_LEN).collect())
+}
+
+/// Tidy a user-typed description into one line; `None` if blank.
+pub fn clean_description(text: &str) -> Option<String> {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!line.is_empty()).then(|| line.chars().take(MAX_DESCRIPTION_LEN).collect())
 }
 
 /// `~/x` → `/Users/me/x`, so folders typed or saved with `~` work.
@@ -232,6 +245,7 @@ impl Profile {
                     device_id: device.id.clone(),
                     device_name: device.name.clone(),
                     name: None,
+                    description: None,
                     on: false,
                     audio: false,
                     mode: None,
@@ -253,6 +267,11 @@ impl Profile {
     /// Name `device` (`None` or blank removes the name).
     pub fn set_name(&mut self, device: &DeviceInfo, devices: &[DeviceInfo], name: Option<&str>) {
         self.input_mut(device, devices).name = name.and_then(clean_name);
+    }
+
+    /// Describe `device` (`None` or blank removes the description).
+    pub fn set_description(&mut self, device: &DeviceInfo, devices: &[DeviceInfo], text: Option<&str>) {
+        self.input_mut(device, devices).description = text.and_then(clean_description);
     }
 
     /// Record (or not) sound into the video file: a camera's own microphone,
@@ -284,9 +303,10 @@ impl Profile {
     }
 }
 
-/// `device` set up as `input` says: its name, audio and mode.
+/// `device` set up as `input` says: its name, description, audio and mode.
 fn apply(device: &DeviceInfo, input: &ProfileInput) -> DeviceInfo {
     let mut d = device.clone().with_nickname(input.name.as_deref());
+    d.description = input.description.clone();
     d.record_audio = input.audio && d.can_record_audio();
     // A mode this camera doesn't offer (say, the profile came from another
     // Mac) falls back to automatic rather than failing.
@@ -615,6 +635,22 @@ mod tests {
         p.set_name(&cam0, &devices, Some(" "));
         assert_eq!(p.inputs.len(), 3, "switched off and unnamed, but still added");
         assert_eq!(p.inputs[0].name, None);
+    }
+
+    #[test]
+    fn descriptions_are_tidied_and_reach_the_recording() {
+        let devices = devices();
+        let mut p = podcast(&devices);
+        let cam0 = by_label(&devices, "cam0");
+        p.set_description(&cam0, &devices, Some("  Wide shot\n of   both hosts "));
+        let chosen = p.recording_devices(&devices).unwrap();
+        let recorded = chosen.iter().find(|d| d.id == cam0.id).unwrap();
+        assert_eq!(recorded.description.as_deref(), Some("Wide shot of both hosts"));
+        p.set_description(&cam0, &devices, Some(&"é".repeat(1000)));
+        let long = p.inputs[0].description.as_deref().unwrap();
+        assert_eq!(long.chars().count(), MAX_DESCRIPTION_LEN);
+        p.set_description(&cam0, &devices, Some(" \n"));
+        assert_eq!(p.inputs[0].description, None);
     }
 
     #[test]

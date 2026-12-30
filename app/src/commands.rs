@@ -56,6 +56,7 @@ pub struct InputView {
     pub device_id: String,
     pub device_name: String,
     pub name: Option<String>,
+    pub description: Option<String>,
     pub on: bool,
     /// Record sound into the video file: a camera's own microphone, or what
     /// a screen plays.
@@ -178,6 +179,7 @@ fn profiles_view(store: &ProfileStore, profile: Profile, devices: &[DeviceInfo])
             device_id: r.input.device_id,
             device_name: r.input.device_name,
             name: r.input.name,
+            description: r.input.description,
             on: r.input.on,
             audio: r.input.audio,
             mode: r.input.mode,
@@ -279,6 +281,20 @@ pub fn set_input(
         if let Some(name) = name {
             profile.set_name(device, devices, Some(&name));
         }
+        Ok(())
+    })
+}
+
+/// Say what a connected device shows or hears (`""` removes it).
+pub fn set_description(
+    studio: &Studio,
+    store: &ProfileStore,
+    id: &str,
+    text: &str,
+) -> CmdResult<ProfilesView> {
+    edit_profile(studio, store, |profile, devices| {
+        let device = connected(devices, id)?;
+        profile.set_description(device, devices, Some(text));
         Ok(())
     })
 }
@@ -551,6 +567,11 @@ mod tests {
         let (_dir, store) = store();
         create_profile(&studio, &store, "Podcast", false).unwrap();
         set_input(&studio, &store, "fake-cam-0", Some(true), Some("Host".into())).unwrap();
+        let view = set_description(&studio, &store, "fake-cam-0", " Wide shot of both hosts ").unwrap();
+        assert_eq!(
+            view.inputs[0].description.as_deref(),
+            Some("Wide shot of both hosts")
+        );
 
         let copy = create_profile(&studio, &store, "Podcast 2", true).unwrap();
         assert_eq!(copy.name, "Podcast 2");
@@ -673,6 +694,7 @@ mod tests {
             device_id: "gone".into(),
             device_name: "Old Webcam".into(),
             name: Some("Wide".into()),
+            description: None,
             on: true,
             audio: false,
             mode: None,

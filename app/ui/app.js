@@ -56,7 +56,7 @@ const state = {
   opening: null, // a promise while devices are being opened
   wanted: null, // the ids to switch on next, if that changed meanwhile
   setup: "[]", // what was last asked for
-  // Which input is being renamed (device id), if any.
+  // Which input's name or description is being typed (device id), if any.
   editing: null,
   // Latest per-device status and preview, so re-rendering doesn't flicker.
   tracks: {},
@@ -233,6 +233,11 @@ function isOn(device) {
 /** The user's name for a device, or "". */
 function nameOf(device) {
   return inputFor(device)?.name || "";
+}
+
+/** What the user says a device shows or hears, or "". */
+function descriptionOf(device) {
+  return inputFor(device)?.description || "";
 }
 
 function selectedDevices() {
@@ -532,7 +537,7 @@ const PENCIL = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 3.5l2
 
 function nameHtml(device) {
   const name = nameOf(device);
-  if (state.editing === device.id) {
+  if (state.editing === device.id && state.editingField === "name") {
     return `<input class="name-edit" data-name-for="${escapeHtml(device.id)}" value="${escapeHtml(name)}"
               placeholder="${escapeHtml(device.name)}" maxlength="60" spellcheck="false" aria-label="Name for ${escapeHtml(device.name)}">`;
   }
@@ -541,6 +546,23 @@ function nameHtml(device) {
     : `<span class="input-name">${escapeHtml(device.name)}</span>`;
   return `${main}<button class="rename" data-rename="${escapeHtml(device.id)}" title="Name this input (used in file names)"
             aria-label="Rename ${escapeHtml(device.name)}">${PENCIL}</button>`;
+}
+
+/// The line under the name that says what the input shows or hears, for
+/// whoever (or whatever) edits the recording. Click it to change it.
+function descriptionHtml(device) {
+  const text = descriptionOf(device);
+  const id = escapeHtml(device.id);
+  if (state.editing === device.id && state.editingField === "description") {
+    const example = device.kind === "microphone" ? "e.g. the guest's own microphone"
+      : device.kind === "camera" ? "e.g. Wide shot of the host and guest" : "e.g. Slides for the demo";
+    return `<input class="name-edit description-edit" data-name-for="${id}" value="${escapeHtml(text)}"
+              placeholder="${example}" maxlength="300" aria-label="Description of ${escapeHtml(nameOf(device) || device.name)}">`;
+  }
+  if (!text && !isOn(device)) return "";
+  return `<button class="description ${text ? "" : "empty"}" data-describe="${id}"
+            title="What this input shows or hears. Saved in session.json with each recording.">${
+              text ? escapeHtml(text) : "Add a description…"}</button>`;
 }
 
 function deviceRow(d) {
@@ -573,6 +595,7 @@ function deviceRow(d) {
       </label>
       <span class="row-text">
         <div class="row-name">${nameHtml(d)}</div>
+        ${descriptionHtml(d)}
         <div class="row-detail">${detail}</div>
         ${on ? savePathHtml(d) : ""}
         ${permissionLine(d)}
@@ -747,6 +770,7 @@ function missingRow(input) {
       <span class="switch" aria-hidden="true"></span>
       <span class="row-text">
         <div class="row-name">${title}</div>
+        ${input.description ? `<div class="description">${escapeHtml(input.description)}</div>` : ""}
         <div class="row-detail">Not connected${input.on ? " · plug it in to record it" : ""}</div>
       </span>
       <button class="link small" data-forget="${escapeHtml(input.device_id)}" data-kind="${input.kind}"
@@ -754,11 +778,21 @@ function missingRow(input) {
     </div>`;
 }
 
+/// Set while the list is being replaced. A browser may say a field that's
+/// removed with it was "left", which isn't the user finishing it.
+let redrawing = false;
+
+function replaceSources(html) {
+  redrawing = true;
+  $("sources").innerHTML = html;
+  redrawing = false;
+}
+
 function render() {
   const main = $("sources");
   // Keep what's being typed into a name field across a redraw.
   const typing = main.querySelector(".name-edit");
-  const typed = typing ? { id: typing.dataset.nameFor, value: typing.value } : null;
+  const typed = typing ? { id: typing.dataset.nameFor, field: fieldOf(typing), value: typing.value } : null;
   // Only the inputs added to this profile are listed; each section's "Add …"
   // button adds more. Empty sections say so.
   const added = state.devices.filter((d) => inputFor(d));
@@ -768,12 +802,12 @@ function render() {
   previewsButton.hidden = !added.some((d) => d.kind !== "microphone" && isOn(d));
   previewsButton.textContent = state.previews ? "Hide previews" : "Show previews";
   if (state.recording) {
-    main.innerHTML = trackSheetHtml();
+    replaceSources(trackSheetHtml());
     updateDock();
     drawTracks();
     return;
   }
-  main.innerHTML = KINDS.map(({ kind, title, add, none }) => {
+  replaceSources(KINDS.map(({ kind, title, add, none }) => {
     const devices = added.filter((d) => d.kind === kind);
     const missing = missingInputs(kind);
     const rows = devices.map(deviceRow).join("") + missing.map(missingRow).join("");
@@ -785,10 +819,10 @@ function render() {
         </h2>
         ${rows ? `<div class="card">${rows}</div>` : `<div class="group-empty">${none}</div>`}
       </section>`;
-  }).join("");
+  }).join(""));
   const editor = main.querySelector(".name-edit");
   if (editor) {
-    if (typed && typed.id === editor.dataset.nameFor) {
+    if (typed && typed.id === editor.dataset.nameFor && typed.field === fieldOf(editor)) {
       editor.value = typed.value;
       editor.focus();
     } else {
@@ -926,7 +960,7 @@ function trackHtml(d) {
   const shows = mic ? "Sound level" : "Snapshots";
   return `
     <div class="track">
-      <div class="track-label" title="${escapeHtml(inputFor(d)?.file || "")}">
+      <div class="track-label" title="${escapeHtml([descriptionOf(d), inputFor(d)?.file].filter(Boolean).join("\n"))}">
         <div class="row-name"><span class="input-name">${escapeHtml(name)}</span>${
           name === d.name ? "" : `<span class="device-name">${escapeHtml(d.name)}</span>`}</div>
         <div class="track-detail">${mic ? health : escapeHtml(trackDetail(d))}</div>
@@ -1354,10 +1388,13 @@ function onSourcesClick(event) {
   }
   const remove = target.closest("[data-remove]");
   if (remove) return removeInput(remove.dataset.kind, remove.dataset.remove);
-  const rename = target.closest("[data-rename]");
-  if (rename) {
+  const edit = target.closest("[data-rename], [data-describe]");
+  if (edit) {
     if (state.recording) return;
-    state.editing = rename.dataset.rename;
+    const open = document.querySelector(".name-edit");
+    if (open) finishEdit(open, true);
+    state.editing = edit.dataset.rename ?? edit.dataset.describe;
+    state.editingField = edit.dataset.rename === undefined ? "description" : "name";
     render();
     return;
   }
@@ -1365,17 +1402,25 @@ function onSourcesClick(event) {
   if (forget) return removeInput(forget.dataset.kind, forget.dataset.forget);
 }
 
-function finishRename(editor, keep) {
+/// Which field an open editor is for: "name" or "description".
+function fieldOf(editor) {
+  return editor.classList.contains("description-edit") ? "description" : "name";
+}
+
+function finishEdit(editor, keep) {
   if (state.editing === null) return;
   const id = editor.dataset.nameFor;
+  const field = fieldOf(editor);
   state.editing = null;
-  const name = editor.value.trim();
+  const text = editor.value.trim();
   const device = deviceById(id);
-  if (keep && device && name !== nameOf(device)) {
+  const before = device && (field === "name" ? nameOf(device) : descriptionOf(device));
+  if (keep && device && text !== before) {
     const existing = inputFor(device);
-    if (existing) existing.name = name || null;
+    if (existing) existing[field] = text || null;
     render();
-    changeProfile("set_input", { id, name });
+    if (field === "name") changeProfile("set_input", { id, name: text });
+    else changeProfile("set_description", { id, text });
   } else {
     render();
   }
@@ -1384,8 +1429,8 @@ function finishRename(editor, keep) {
 function onSourcesKey(event) {
   const editor = event.target.closest(".name-edit");
   if (!editor) return;
-  if (event.key === "Enter") finishRename(editor, true);
-  if (event.key === "Escape") finishRename(editor, false);
+  if (event.key === "Enter" && !event.isComposing) finishEdit(editor, true);
+  if (event.key === "Escape") finishEdit(editor, false);
 }
 
 async function togglePreviews() {
@@ -1626,6 +1671,7 @@ function resultRow(t, i) {
       <span class="result-text">
         <span class="row-name"><span class="input-name">${escapeHtml(name)}</span>${
           t.name ? `<span class="device-name">${escapeHtml(t.device_name)}</span>` : ""}</span>
+        ${t.description ? `<span class="result-description">${escapeHtml(t.description)}</span>` : ""}
         <span class="result-file">${escapeHtml(t.file)}${size}</span>
         <span class="result-outcome"><span class="dot ${level}"></span>${escapeHtml(text)}</span>
       </span>`;
@@ -1763,10 +1809,15 @@ async function init() {
   sources.addEventListener("change", onToggle);
   sources.addEventListener("click", onSourcesClick);
   sources.addEventListener("keydown", onSourcesKey);
-  // Leaving the name field saves it.
+  // Going from one field straight to another: leaving the first would redraw
+  // the row and lose the click, so the click itself saves it.
+  sources.addEventListener("mousedown", (e) => {
+    if (document.querySelector(".name-edit") && e.target.closest("[data-rename], [data-describe]")) e.preventDefault();
+  });
+  // Leaving the name or description field saves it.
   sources.addEventListener("focusout", (e) => {
     const editor = e.target.closest(".name-edit");
-    if (editor) finishRename(editor, true);
+    if (editor && !redrawing) finishEdit(editor, true);
   });
   $("record").addEventListener("click", toggleRecording);
   $("theme").addEventListener("click", toggleTheme);

@@ -91,6 +91,11 @@
         { kind: "camera", device_id: "gone", device_name: "Old Webcam", name: "Wide shot", on: false },
       ],
     };
+    // #described: with descriptions.
+    if (opts.has("described")) {
+      const say = ["Close-up of the host", "Wide shot of the host and guest", "The host's lapel mic", "The guest's own microphone"];
+      say.forEach((text, i) => { profiles.Podcast.inputs[i].description = text; });
+    }
     if (opts.has("replugged")) profiles.Podcast.inputs[1].device_id = "old-port";
     if (opts.has("hero")) {
       profiles.Podcast.inputs[1].audio = false;
@@ -220,6 +225,11 @@
       tidy(p);
       return view();
     },
+    set_description: ({ id, text }) => {
+      const input = profiles[active].inputs.find((i) => i.device_id === id);
+      if (input) input.description = text.trim() || null;
+      return view();
+    },
     // #noperm: macOS hasn't allowed the screen yet.
     permissions: () => ({
       camera: "granted",
@@ -301,6 +311,7 @@
           error: opts.has("failed") && d.id === "fake-cam-0" ? "the camera was unplugged" : undefined,
           size_bytes: Math.round((elapsed() / 1000) * (d.kind === "microphone" ? 192000 : d.kind === "camera" ? 1e6 : 1.4e6)),
           name: profiles[active].inputs.find((i) => i.device_id === d.id)?.name || null,
+          description: profiles[active].inputs.find((i) => i.device_id === d.id)?.description || null,
           dropouts: d.id === "fake-mic-2" ? 3 : 0,
           lost_ms: d.id === "fake-mic-2" ? 99 : 0,
           file: `${d.label}-${slugify(profiles[active].inputs.find((i) => i.device_id === d.id)?.name || d.name)}.${d.kind === "microphone" ? "wav" : "mov"}`,

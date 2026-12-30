@@ -400,7 +400,8 @@ cameras keep their own names as long as they stay in their ports.
 **Names in files.** `Profile::recording_devices` returns the devices to
 record with `DeviceInfo::nickname` set to the input's name. The session
 names files with `nickname`, falling back to the device name
-(`naming::track_file_name`), and writes both names to `session.json`.
+(`naming::track_file_name`), and writes both names to `session.json`, along
+with the input's `description` if it has one.
 
 The fake app (`TINYBOOTH_FAKE=1`) keeps its profiles in a separate
 `profiles-fake` folder, and tests use temporary folders

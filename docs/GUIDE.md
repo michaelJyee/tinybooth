@@ -126,6 +126,10 @@ create, duplicate, rename or delete one. Each profile remembers:
 - **a name for each input.** Hover over an input and click ✎ to name it,
   e.g. "Host". The name is used in the file name (`cam0-host.mov`) and in
   `session.json`. Leave it blank to go back to the device's own name;
+- **a description of each input.** Click **Add a description…** under its
+  name to say what it shows or hears, e.g. "Wide shot of the host and guest".
+  It's saved in `session.json` with every recording, so whoever edits it (a
+  person or an AI agent) knows what each file is;
 - **where recordings go.** Click **saves to …** to change the folder.
 
 Changes are saved automatically. If an input in the profile isn't plugged
@@ -258,7 +262,8 @@ hundred milliseconds. `session.json` records the exact offsets:
   "started_at": "2026-12-28T14:30:05.123-05:00",
   "duration_ms": 2537114.2,
   "tracks": [
-    { "label": "cam0", "file": "cam0-insta360-link-2.mov", "start_offset_ms": 412.7, ... },
+    { "label": "cam0", "file": "cam0-insta360-link-2.mov", "start_offset_ms": 412.7,
+      "description": "Wide shot of the host and guest", ... },
     { "label": "mic0", "file": "mic0-shure-mv7.wav",       "start_offset_ms": 20.5,  ... },
     { "label": "cam1", "file": "cam1-usb-camera.mov",      "start_offset_ms": 398.1,
       "dropouts": 2, "lost_ms": 133.4, ... }

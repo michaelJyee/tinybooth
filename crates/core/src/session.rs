@@ -247,6 +247,7 @@ impl ActiveSession {
                 TrackEntry {
                     label: track.device.label(),
                     name: track.device.nickname.clone(),
+                    description: track.device.description.clone(),
                     kind: track.device.kind,
                     device_name: track.device.name.clone(),
                     device_id: track.device.id.clone(),
@@ -506,11 +507,12 @@ mod tests {
     fn input_names_and_profile_go_into_files_and_manifest() {
         let backend = FakeBackend::demo();
         let devices = all_devices(&backend);
-        let named = vec![
+        let mut named = vec![
             devices[0].clone().with_nickname(Some("Host")),
             devices[3].clone().with_nickname(Some("Host")),
             devices[4].clone(),
         ];
+        named[0].description = Some("Close-up of the host".into());
         let root = tempfile::tempdir().unwrap();
         let mut session = start(&backend, &named, root.path(), MonotonicClock::shared()).unwrap();
         session.set_profile(Some("Podcast".into()));
@@ -532,6 +534,8 @@ mod tests {
             "real device name kept too"
         );
         assert_eq!(m.tracks[2].name, None);
+        assert_eq!(m.tracks[0].description.as_deref(), Some("Close-up of the host"));
+        assert_eq!(m.tracks[1].description, None);
     }
 
     #[test]

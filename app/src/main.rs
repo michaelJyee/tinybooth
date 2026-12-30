@@ -124,6 +124,19 @@ async fn set_input(
 }
 
 #[tauri::command]
+async fn set_description(
+    studio: State<'_, SharedStudio>,
+    profiles: State<'_, SharedProfiles>,
+    id: String,
+    text: String,
+) -> CmdResult<ProfilesView> {
+    with_profiles(&studio, &profiles, move |s, p| {
+        commands::set_description(s, p, &id, &text)
+    })
+    .await
+}
+
+#[tauri::command]
 async fn forget_input(
     studio: State<'_, SharedStudio>,
     profiles: State<'_, SharedProfiles>,
@@ -315,6 +328,7 @@ fn main() {
             rename_profile,
             delete_profile,
             set_input,
+            set_description,
             set_audio,
             set_camera_mode,
             add_input,

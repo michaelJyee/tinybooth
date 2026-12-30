@@ -94,6 +94,10 @@ pub struct DeviceInfo {
     /// file names and `session.json` instead of the device's own name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nickname: Option<String>,
+    /// What the user says this input shows or hears, e.g. "Wide shot of both
+    /// hosts". Goes into `session.json` for whoever edits the recording.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     /// Cameras only: the system id of the camera's own built-in microphone,
     /// if it has one (e.g. most USB webcams, an iPhone via Continuity).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -171,6 +175,7 @@ impl DeviceInfo {
             name: name.into(),
             detail: None,
             nickname: None,
+            description: None,
             camera_mic: None,
             record_audio: false,
             modes: Vec::new(),

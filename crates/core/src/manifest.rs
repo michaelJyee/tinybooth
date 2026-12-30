@@ -56,6 +56,9 @@ pub struct TrackEntry {
     /// The user's name for this input (from the profile), e.g. "Host".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// What the user says it shows or hears, e.g. "Wide shot of both hosts".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     pub kind: DeviceKind,
     pub device_name: String,
     pub device_id: String,
@@ -134,6 +137,7 @@ mod tests {
                 TrackEntry {
                     label: "cam0".into(),
                     name: Some("Host".into()),
+                    description: Some("Close-up of the host".into()),
                     kind: DeviceKind::Camera,
                     device_name: "Cam".into(),
                     device_id: "c0".into(),
@@ -148,6 +152,7 @@ mod tests {
                 TrackEntry {
                     label: "mic0".into(),
                     name: None,
+                    description: None,
                     kind: DeviceKind::Microphone,
                     device_name: "Mic".into(),
                     device_id: "m0".into(),
@@ -162,6 +167,7 @@ mod tests {
                 TrackEntry {
                     label: "mic1".into(),
                     name: None,
+                    description: None,
                     kind: DeviceKind::Microphone,
                     device_name: "Broken".into(),
                     device_id: "m1".into(),
@@ -200,6 +206,7 @@ mod tests {
             "only the failed track has an error"
         );
         assert_eq!(json.matches("\"note\"").count(), 1);
+        assert_eq!(json.matches("\"description\"").count(), 1);
         assert_eq!(
             json.matches("\"dropouts\"").count(),
             1,
