@@ -44,6 +44,76 @@ test("records a take", async ({ page }) => {
   await expect(record).toBeEnabled();
 });
 
+test("the record button mentions the shortcut for other apps", async ({ page }) => {
+  await open(page);
+  await expect(page.locator("#record")).toHaveAttribute("title", /space bar, or ⌃⌥⌘R from any app/);
+});
+
+test("says so if another app has the shortcut", async ({ page }) => {
+  await open(page, "select=fake-mic-0&noshortcut");
+  await expect(page.locator("#record")).toHaveAttribute("title", /⌃⌥⌘R, is taken by another app/);
+});
+
+test("a failed start from another app isn't hidden behind a sheet", async ({ page }) => {
+  await open(page);
+  await page.locator("#remote-button").click();
+  await expect(page.locator("#remote")).toBeVisible();
+  await fromPhone(page, { kind: "starting" });
+  await fromPhone(page, { kind: "failed", error: "cam0 isn't connected" });
+  await expect(page.locator("#remote")).toBeHidden();
+  await expect(page.locator("#banner-text")).toHaveText("Cam0 isn't connected");
+  await expect(page.locator("#record")).toBeEnabled();
+});
+
+test("says how much recording fits on the disk, and warns when it's little", async ({ page }) => {
+  await open(page);
+  const quiet = page.locator("#disk");
+  const warning = page.locator("#disk-warning");
+  const setDisk = (level, text) => page.evaluate((d) => { window.mockDisk = d; }, level && { level, text });
+  await expect(quiet).toHaveText("About 9 h left");
+  await expect(warning).toBeHidden();
+
+  await page.locator("#record").click();
+  await expect(page.locator("#record")).toHaveText("Stop");
+  await expect(quiet).toBeVisible();
+  await setDisk("low", "about 25 min left");
+  await expect(warning).toHaveText("Disk space is running low: about 25 min left.");
+  await expect(quiet).toBeHidden();
+  await setDisk("critical", "about 4 min left");
+  await expect(warning).toHaveText("The disk is almost full: about 4 min left. Stop soon, or free up some space.");
+  await expect(warning).toBeInViewport({ ratio: 1 });
+  await setDisk(null); // can't be found out: say nothing, and record on
+  await expect(warning).toBeHidden();
+  await expect(quiet).toBeHidden();
+  await expect(page.locator("#record")).toHaveText("Stop");
+});
+
+test("no disk warning once nothing is switched on", async ({ page }) => {
+  await open(page, "select=fake-mic-0&disk=critical");
+  await expect(page.locator("#disk-warning")).toContainText("save to another disk");
+  await expect(page.locator("#record")).toBeEnabled(); // it's only a warning
+  await page.locator('input[data-id="fake-mic-0"]').evaluate((box) => box.click());
+  await expect(page.locator("#disk-warning")).toBeHidden();
+});
+
+test("every input has the same × to remove it, connected or not", async ({ page }) => {
+  await open(page, "podcast");
+  const unplugged = page.locator(".row.missing");
+  await expect(unplugged).toContainText("Not connected");
+  await expect(unplugged).not.toContainText("Remove");
+  const rows = await page.locator("#sources .row").count();
+  const buttons = page.locator("#sources .row .remove");
+  await expect(buttons).toHaveCount(rows);
+  const left = (e) => e.getBoundingClientRect().left;
+  expect(await unplugged.locator(".remove").evaluate(left)).toBe(await buttons.first().evaluate(left));
+
+  await unplugged.hover();
+  await expect(unplugged.locator(".remove")).toHaveCSS("opacity", "1");
+  await unplugged.locator(".remove").click();
+  await expect(unplugged).toHaveCount(0);
+  await expect(buttons).toHaveCount(rows - 1);
+});
+
 test("records take after take", async ({ page }) => {
   await open(page);
   for (let take = 0; take < 5; take++) {
@@ -63,6 +133,30 @@ test("the space bar starts and stops", async ({ page }) => {
   await page.keyboard.press("Space");
   await expect(page.locator("#result")).toBeVisible();
 });
+
+for (const [sound, text, tip] of [
+  ["no_sound", "No sound", /Is the microphone muted\?/],
+  ["too_loud", "Too loud", /Turn the microphone down/],
+]) {
+  test(`says when a microphone is ${text.toLowerCase()}, not that data was lost`, async ({ page }) => {
+    // The second camera runs slow, which does get a mark on its track.
+    await open(page, `select=fake-cam-2,fake-mic-0&sound=${sound}`);
+    const health = page.locator('[data-health="fake-mic-0"]');
+    const check = async () => {
+      await expect(health.locator(".dot")).toHaveClass("dot struggling");
+      await expect(health).toContainText(text);
+      await expect(health).not.toContainText("drop");
+      await expect(health).toHaveAttribute("title", tip);
+    };
+    await check();
+    await page.locator("#record").click();
+    await expect(page.locator("#timer")).not.toHaveText("00:00:00");
+    await check();
+    const marks = (id) => page.evaluate((i) => takeOf(i).marks.length, id);
+    expect(await marks("fake-cam-2")).toBe(1);
+    expect(await marks("fake-mic-0")).toBe(0);
+  });
+}
 
 test("can't record without an input", async ({ page }) => {
   await open(page, "");

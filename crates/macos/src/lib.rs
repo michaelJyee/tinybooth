@@ -15,6 +15,7 @@
 //! * **Resizing windows** to record them in a chosen shape: Apple
 //!   events, which macOS allows per application.
 //! * **Staying awake** while recording: an IOKit power assertion.
+//! * **Free disk space**: from Foundation, the number Finder shows.
 //!
 //! Full-size video never passes through Rust code: it goes straight from the
 //! camera to the hardware encoder to disk, so recording three 1080p cameras
@@ -35,6 +36,8 @@ mod awake;
 #[cfg(target_os = "macos")]
 mod camera;
 #[cfg(target_os = "macos")]
+mod disk;
+#[cfg(target_os = "macos")]
 pub mod permissions;
 #[cfg(target_os = "macos")]
 mod phone;
@@ -52,10 +55,12 @@ pub use backend::MacBackend;
 
 #[cfg(target_os = "macos")]
 mod backend {
+    use std::path::Path;
+
     use tinybooth_core::backend::KeepAwake;
     use tinybooth_core::{Backend, DeviceInfo, DeviceKind, Permission, RecordContext, Result, Source};
 
-    use crate::{awake::Awake, camera, permissions, phone, screen, window};
+    use crate::{awake::Awake, camera, disk, permissions, phone, screen, window};
 
     /// Cameras and screens on macOS. Microphones are handled by
     /// `tinybooth-audio`.
@@ -123,6 +128,10 @@ mod backend {
 
         fn keep_awake(&self, display: bool) -> Option<KeepAwake> {
             Some(Box::new(Awake::new(display)?))
+        }
+
+        fn free_space(&self, folder: &Path) -> Option<u64> {
+            disk::free_space(folder)
         }
     }
 }

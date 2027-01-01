@@ -26,11 +26,13 @@ pub fn fake_requested() -> bool {
 /// All recording backends for this platform, combined into one.
 pub fn backend() -> Box<dyn Backend> {
     if fake_requested() {
-        // Show every health colour so the UI can be tried without hardware.
+        // Show every health colour (and a muted microphone) so the UI can be tried without hardware.
         return Box::new(
             FakeBackend::demo()
+                .with_free_space(50_000_000_000)
                 .with_health("fake-cam-2", tinybooth_core::HealthLevel::Struggling)
-                .with_health("fake-mic-2", tinybooth_core::HealthLevel::Dropping),
+                .with_health("fake-mic-2", tinybooth_core::HealthLevel::Dropping)
+                .with_sound("fake-mic-1", tinybooth_core::SoundWarning::NoSound),
         );
     }
     Box::new(CompositeBackend::new(native_backends()))

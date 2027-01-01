@@ -7,7 +7,9 @@
 //! * [`HealthMeter::add_bytes`] / [`HealthMeter::set_bytes`]: data volume;
 //! * [`HealthMeter::dropped`]: "a gap was detected, this much media is missing";
 //! * [`HealthMeter::set_backlog`]: how far the disk writer is behind;
-//! * [`HealthMeter::fail`]: the device reported an error.
+//! * [`HealthMeter::fail`]: the device reported an error;
+//! * [`HealthMeter::sound`]: what a microphone hears, to warn if it's silent
+//!   or too loud.
 //!
 //! The UI asks for a [`HealthMeter::snapshot`] a few times a second and gets
 //! a traffic light ([`HealthLevel`]) plus the numbers behind it.
@@ -24,6 +26,7 @@ use std::time::Duration;
 use serde::Serialize;
 
 use crate::clock::SharedClock;
+use crate::level::{is_clipping, is_silent};
 
 /// A drop makes the light red for this long…
 pub const RED_HOLD: Duration = Duration::from_secs(3);
@@ -38,6 +41,12 @@ pub const WINDOW: Duration = Duration::from_secs(1);
 /// No data for this long (when data is expected) means the signal is lost.
 pub const SILENCE_LIMIT: Duration = Duration::from_secs(2);
 
+/// A microphone that hears nothing at all for this long gets a warning.
+pub const MUTED_AFTER: Duration = Duration::from_secs(10);
+/// "Too loud" stays on for this long after the last clipped sound, so a short
+/// shout is still noticed.
+pub const TOO_LOUD_HOLD: Duration = Duration::from_secs(5);
+
 /// The traffic light.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -47,9 +56,30 @@ pub enum HealthLevel {
     /// Green: data arrives at the expected rate.
     Good,
     /// Yellow: running slow, writer falling behind, or recovering from a drop.
+    /// Also a [`SoundWarning`]: all data arrives, but it doesn't sound right.
     Struggling,
     /// Red: data was lost in the last few seconds, or the device failed.
     Dropping,
+}
+
+/// All of a microphone's data arrives, but what it hears isn't right.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SoundWarning {
+    /// Nothing at all for [`MUTED_AFTER`]: probably muted, or dead.
+    NoSound,
+    /// So loud that the peaks are cut off, which sounds distorted.
+    TooLoud,
+}
+
+impl SoundWarning {
+    /// What to show next to the light.
+    pub fn text(self) -> &'static str {
+        match self {
+            SoundWarning::NoSound => "no sound",
+            SoundWarning::TooLoud => "too loud",
+        }
+    }
 }
 
 /// Health of one source at one moment.
@@ -72,6 +102,9 @@ pub struct Health {
     pub lost_ms: f64,
     /// Why the light isn't green, in a few words.
     pub reason: Option<String>,
+    /// Set if the light is yellow because of the sound itself. Nothing was
+    /// lost then, so the UI shouldn't say so.
+    pub sound: Option<SoundWarning>,
 }
 
 impl Health {
@@ -85,6 +118,7 @@ impl Health {
             dropouts: 0,
             lost_ms: 0.0,
             reason: None,
+            sound: None,
         }
     }
 }
@@ -192,6 +226,10 @@ struct Inner {
     last_drop: AtomicU64,
     /// Clock reading (ns) of the last data, `u64::MAX` = never.
     last_data: AtomicU64,
+    /// Clock reading (ns) when the sound went silent, `u64::MAX` = it isn't.
+    silent_since: AtomicU64,
+    /// Clock reading (ns) of the last clipped sound, `u64::MAX` = never.
+    last_clip: AtomicU64,
     backlog: AtomicU64,
     /// `f32` bits; 0 = unknown.
     expected_rate: AtomicU64,
@@ -229,6 +267,8 @@ impl HealthMeter {
             lost_ns: AtomicU64::new(0),
             last_drop: AtomicU64::new(NEVER),
             last_data: AtomicU64::new(NEVER),
+            silent_since: AtomicU64::new(NEVER),
+            last_clip: AtomicU64::new(NEVER),
             backlog: AtomicU64::new(0),
             expected_rate: AtomicU64::new(0),
             max_rate: AtomicU64::new(0),
@@ -279,6 +319,23 @@ impl HealthMeter {
             .lost_ns
             .fetch_add(lost.as_nanos() as u64, Ordering::Relaxed);
         self.0.last_drop.store(self.now_ns(), Ordering::Relaxed);
+    }
+
+    /// A microphone heard this (interleaved samples). Call it with every
+    /// buffer, from one thread. Both warnings are worked out from what is noted
+    /// here, so they don't depend on who asks for a snapshot, or how often.
+    pub fn sound(&self, samples: &[f32], channels: u16) {
+        if samples.is_empty() {
+            return;
+        }
+        if !is_silent(samples) {
+            self.0.silent_since.store(NEVER, Ordering::Relaxed);
+        } else if self.0.silent_since.load(Ordering::Relaxed) == NEVER {
+            self.0.silent_since.store(self.now_ns(), Ordering::Relaxed);
+        }
+        if is_clipping(samples, channels) {
+            self.0.last_clip.store(self.now_ns(), Ordering::Relaxed);
+        }
     }
 
     /// How many chunks are waiting to be written to disk.
@@ -338,7 +395,22 @@ impl HealthMeter {
             since_last_data: since(&inner.last_data),
             age: now.saturating_sub(inner.created),
         };
-        let (level, reason) = classify(&observation);
+        let (mut level, mut reason) = classify(&observation);
+        // Only a light that would be green can warn about the sound: lost data
+        // and device errors matter more.
+        let sound = if level != HealthLevel::Good {
+            None
+        } else if matches!(since(&inner.last_clip), Some(t) if t < TOO_LOUD_HOLD) {
+            Some(SoundWarning::TooLoud)
+        } else if matches!(since(&inner.silent_since), Some(t) if t >= MUTED_AFTER) {
+            Some(SoundWarning::NoSound)
+        } else {
+            None
+        };
+        if let Some(warning) = sound {
+            level = HealthLevel::Struggling;
+            reason = Some(warning.text().into());
+        }
         let (dropouts, lost) = self.losses();
         Health {
             level,
@@ -349,6 +421,7 @@ impl HealthMeter {
             dropouts,
             lost_ms: lost.as_secs_f64() * 1000.0,
             reason,
+            sound,
         }
     }
 }
@@ -539,6 +612,120 @@ mod tests {
             tick(&meter);
         }
         assert_eq!(tick(&meter).level, HealthLevel::Good);
+    }
+
+    /// An open microphone, and a way to let it hear the same sound for a while
+    /// (in buffers of 100 ms).
+    fn mic() -> (HealthMeter, impl Fn(f32, u64)) {
+        let clock = Arc::new(ManualClock::new());
+        let meter = HealthMeter::new(clock.clone());
+        meter.set_expected_rate(1000.0);
+        let hearing = meter.clone();
+        let hear = move |sample: f32, for_ms: u64| {
+            for _ in 0..for_ms / 100 {
+                clock.advance(ms(100));
+                hearing.frames(100);
+                hearing.sound(&[sample; 100], 1);
+            }
+        };
+        (meter, hear)
+    }
+
+    #[test]
+    fn a_muted_mic_gets_a_warning_until_it_is_heard() {
+        let (meter, hear) = mic();
+        hear(0.0, 10_000);
+        assert_eq!(meter.snapshot().level, HealthLevel::Good, "not quite 10 s yet");
+        hear(0.0, 100);
+        let h = meter.snapshot();
+        assert_eq!(h.level, HealthLevel::Struggling);
+        assert_eq!(h.reason.as_deref(), Some("no sound"));
+        assert_eq!(h.sound, Some(SoundWarning::NoSound));
+        assert_eq!((h.dropouts, h.lost_ms), (0, 0.0), "nothing was lost");
+
+        hear(0.01, 100); // one buffer is enough
+        let h = meter.snapshot();
+        assert_eq!((h.level, h.reason, h.sound), (HealthLevel::Good, None, None));
+        hear(0.0, 10_000);
+        assert_eq!(meter.snapshot().level, HealthLevel::Good, "counts from the start");
+    }
+
+    #[test]
+    fn a_quiet_room_is_not_a_muted_mic() {
+        let (meter, hear) = mic();
+        hear(0.0001, 60_000); // -80 dBFS
+        assert_eq!(meter.snapshot().level, HealthLevel::Good);
+    }
+
+    #[test]
+    fn too_loud_is_held_then_clears() {
+        let (meter, hear) = mic();
+        hear(0.5, 1000);
+        hear(1.5, 100);
+        let h = meter.snapshot();
+        assert_eq!(h.level, HealthLevel::Struggling);
+        assert_eq!(h.reason.as_deref(), Some("too loud"));
+        assert_eq!(h.sound, Some(SoundWarning::TooLoud));
+        assert_eq!((h.dropouts, h.lost_ms), (0, 0.0), "nothing was lost");
+        hear(0.5, 4900);
+        assert_eq!(meter.snapshot().sound, Some(SoundWarning::TooLoud), "held");
+        hear(0.5, 100);
+        assert_eq!(meter.snapshot().level, HealthLevel::Good);
+    }
+
+    #[test]
+    fn a_stray_full_scale_sample_is_ignored() {
+        let (meter, hear) = mic();
+        hear(0.5, 1000);
+        meter.sound(&[0.1, 1.0, 0.1], 1);
+        assert_eq!(meter.snapshot().level, HealthLevel::Good);
+    }
+
+    #[test]
+    fn sound_warnings_do_not_depend_on_polling() {
+        let (polled, hear_polled) = mic();
+        let (left_alone, hear) = mic();
+        // Silence, then a shout, then speech. Several readers ask all the time
+        // in one case; in the other, nobody does until the end.
+        for (sample, for_ms) in [(0.0, 11_000), (1.0, 100), (0.5, 2000)] {
+            for _ in 0..for_ms / 100 {
+                hear_polled(sample, 100);
+                assert_eq!(polled.snapshot().sound, polled.snapshot().sound);
+            }
+            hear(sample, for_ms);
+        }
+        assert_eq!(polled.snapshot().sound, Some(SoundWarning::TooLoud));
+        assert_eq!(left_alone.snapshot().sound, Some(SoundWarning::TooLoud));
+    }
+
+    #[test]
+    fn lost_data_and_errors_matter_more_than_the_sound() {
+        for sample in [0.0, 1.0] {
+            let (meter, hear) = mic();
+            hear(sample, 11_000);
+            assert!(meter.snapshot().sound.is_some());
+
+            meter.set_backlog(BACKLOG_LIMIT + 1);
+            let h = meter.snapshot();
+            assert_eq!(h.reason.as_deref(), Some("disk is falling behind"));
+            assert_eq!(h.sound, None);
+            meter.set_backlog(0);
+
+            meter.dropped(ms(200));
+            let h = meter.snapshot();
+            assert_eq!(h.level, HealthLevel::Dropping);
+            assert_eq!((h.reason.as_deref(), h.sound), (Some("data lost"), None));
+            hear(sample, 5000);
+            let h = meter.snapshot();
+            assert_eq!(h.reason.as_deref(), Some("recovering from a drop"));
+            hear(sample, 5000);
+            assert!(meter.snapshot().sound.is_some(), "back once that's over");
+
+            meter.fail("unplugged");
+            let h = meter.snapshot();
+            assert_eq!(h.level, HealthLevel::Dropping);
+            assert_eq!((h.reason.as_deref(), h.sound), (Some("unplugged"), None));
+        }
     }
 
     #[test]

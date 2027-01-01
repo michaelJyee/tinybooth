@@ -1,6 +1,7 @@
-//! [`Recorder`]: starting and stopping, for both the window and the phone.
+//! [`Recorder`]: starting and stopping, for the window, the phone, and the menu
+//! bar with its shortcut.
 //!
-//! Two places can press the button, perhaps at the same moment, so starting
+//! Several places can press the button, perhaps at the same moment, so starting
 //! and stopping happen in two steps:
 //!
 //! 1. *Claim* it ([`Recorder::claim_start`], [`Recorder::claim_stop`]). This
@@ -48,6 +49,20 @@ pub struct Now {
     pub take: u64,
     pub last: Option<Outcome>,
 }
+
+/// What was done outside the window (on a phone, in the menu bar, with the
+/// shortcut), for the window to follow.
+#[derive(Clone, Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum RemoteEvent {
+    Starting,
+    Recording,
+    Finishing,
+    Saved { report: ReportView },
+    Failed { error: String },
+}
+
+pub type Notify = Arc<dyn Fn(RemoteEvent) + Send + Sync>;
 
 pub struct Recorder {
     studio: Arc<Studio>,
@@ -104,6 +119,35 @@ impl Recorder {
     /// Claim the end of the running take. `take` as in [`Self::claim_start`].
     pub fn claim_stop(self: &Arc<Self>, take: Option<u64>) -> CmdResult<Claim<Stop>> {
         self.claim(Phase::Recording, Phase::Finishing, take, Stop)
+    }
+
+    /// Start in the background, for anyone but the window: `notify` hears how
+    /// it goes. Returns right away; an error means the claim was lost.
+    pub fn start_and_tell(self: &Arc<Self>, take: Option<u64>, notify: &Notify) -> CmdResult<()> {
+        let claim = self.claim_start(take)?;
+        let notify = notify.clone();
+        notify(RemoteEvent::Starting);
+        tauri::async_runtime::spawn_blocking(move || {
+            notify(match claim.run() {
+                Ok(_) => RemoteEvent::Recording,
+                Err(error) => RemoteEvent::Failed { error },
+            });
+        });
+        Ok(())
+    }
+
+    /// Stop in the background, as in [`Self::start_and_tell`].
+    pub fn stop_and_tell(self: &Arc<Self>, take: Option<u64>, notify: &Notify) -> CmdResult<()> {
+        let claim = self.claim_stop(take)?;
+        let notify = notify.clone();
+        notify(RemoteEvent::Finishing);
+        tauri::async_runtime::spawn_blocking(move || {
+            notify(match claim.run() {
+                Ok(report) => RemoteEvent::Saved { report },
+                Err(error) => RemoteEvent::Failed { error },
+            });
+        });
+        Ok(())
     }
 
     fn claim<K>(self: &Arc<Self>, from: Phase, to: Phase, take: Option<u64>, kind: K) -> CmdResult<Claim<K>> {

@@ -38,6 +38,12 @@ const HEALTH_TITLES = {
   unknown: "Starting…",
 };
 
+// All data arrives, but the sound itself isn't right (`health.sound`).
+const SOUND_TITLES = {
+  no_sound: "No sound at all for 10 seconds. Is the microphone muted?",
+  too_loud: "Too loud: the sound is distorted. Turn the microphone down or move it away.",
+};
+
 const state = {
   devices: [],
   profile: null, // { name, folder, inputs: [{kind, device_id, device_name, name, on, connected}], all }
@@ -585,6 +591,14 @@ function descriptionHtml(device) {
               text ? escapeHtml(text) : "Add a description…"}</button>`;
 }
 
+/// The × that takes an input out of the profile, connected or not.
+function removeButton(kind, id, name) {
+  return `<button class="remove" data-remove="${escapeHtml(id)}" data-kind="${kind}"
+              title="Remove from this profile" aria-label="Remove ${escapeHtml(name)}">
+        <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6" /></svg>
+      </button>`;
+}
+
 function deviceRow(d) {
   const on = isOn(d);
   const meter = d.kind === "microphone"
@@ -625,10 +639,7 @@ function deviceRow(d) {
       </span>
       ${preview}
       ${meter}
-      <button class="remove" data-remove="${escapeHtml(d.id)}" data-kind="${d.kind}"
-              title="Remove from this profile" aria-label="Remove ${escapeHtml(nameOf(d) || d.name)}">
-        <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6" /></svg>
-      </button>
+      ${removeButton(d.kind, d.id, nameOf(d) || d.name)}
       <span class="tag">${escapeHtml(d.label)}</span>
     </div>`;
 }
@@ -915,8 +926,8 @@ function missingRow(input) {
         ${input.description ? `<div class="description">${escapeHtml(input.description)}</div>` : ""}
         <div class="row-detail">Not connected${input.on ? " · plug it in to record it" : ""}</div>
       </span>
-      <button class="link small" data-forget="${escapeHtml(input.device_id)}" data-kind="${input.kind}"
-              title="Remove from this profile">Remove</button>
+      ${removeButton(input.kind, input.device_id, input.name || input.device_name)}
+      <span class="tag"></span>
     </div>`;
 }
 
@@ -1032,7 +1043,9 @@ function sinceStart(id, track) {
 function recordTracks(tracks, elapsed) {
   for (const track of tracks) {
     const take = takeOf(track.id);
-    const { dropouts, level } = track.health;
+    const { dropouts, sound } = track.health;
+    // A silent or too loud microphone lost nothing, so it gets no mark.
+    const level = sound ? "good" : track.health.level;
     if (take.drops === null) take.drops = take.dropsBefore = dropouts;
     const trouble = (l) => l === "struggling" || l === "dropping";
     const worse = trouble(level) && !trouble(take.health);
@@ -1559,8 +1572,6 @@ function onSourcesClick(event) {
     render();
     return;
   }
-  const forget = target.closest("[data-forget]");
-  if (forget) return removeInput(forget.dataset.kind, forget.dataset.forget);
 }
 
 /// Which field an open editor is for: "name" or "description".
@@ -1722,6 +1733,25 @@ function recordingEnded(report, error) {
   resetMeters();
 }
 
+/// How much recording time fits on the disk: a quiet line by the button, or a
+/// banner once it's little. Nothing if that isn't known.
+function drawDisk(disk) {
+  const low = !!disk && disk.level !== "fine";
+  const quiet = $("disk");
+  quiet.hidden = !disk || low;
+  if (!quiet.hidden) quiet.textContent = capitalize(disk.text);
+
+  const warning = $("disk-warning");
+  warning.hidden = !low;
+  if (!low) return;
+  const critical = disk.level === "critical";
+  warning.classList.toggle("critical", critical);
+  const say = !critical ? `Disk space is running low: ${disk.text}.`
+    : `The disk is almost full: ${disk.text}. ${state.recording
+      ? "Stop soon, or free up some space." : "Free up some space, or save to another disk."}`;
+  if (warning.textContent !== say) warning.textContent = say;
+}
+
 // Poll while anything is switched on (health, meters, previews, timer).
 function ensurePolling() {
   const wanted = state.recording || selectedDevices().length > 0;
@@ -1729,6 +1759,7 @@ function ensurePolling() {
   if (!wanted && state.poll) {
     clearInterval(state.poll);
     state.poll = null;
+    drawDisk(null);
   }
 }
 
@@ -1743,6 +1774,8 @@ async function pollStatus() {
       state.recordingDir = status.dir;
       updateDock(); // shows the folder
     }
+    // This answer may be from just before the last input was switched off.
+    drawDisk(selectedDevices().length ? status.disk : null);
     state.tracks = {};
     for (const track of status.tracks) state.tracks[track.id] = track;
     if (status.recording && state.recording) recordTracks(status.tracks, status.elapsed_ms);
@@ -1762,7 +1795,7 @@ function updateRow(device, track) {
     const level = healthLevel(track);
     health.querySelector(".dot").className = `dot ${level}`;
     health.querySelector(".health-text").textContent = describeHealth(device, sinceStart(device.id, track));
-    health.title = track ? HEALTH_TITLES[level] : "";
+    health.title = track ? SOUND_TITLES[track.health.sound] || HEALTH_TITLES[level] : "";
   }
   updateSizeNote(device);
   const size = document.querySelector(`[data-window-size="${CSS.escape(device.id)}"]`);
@@ -2052,7 +2085,8 @@ async function copyRemoteUrl() {
   }
 }
 
-/// The phone pressed the button; Rust is already doing the work.
+/// Someone pressed the button outside this window (on the phone, in the menu
+/// bar, or with the shortcut); Rust is already doing the work.
 function onRemote({ kind, report, error }) {
   if (kind === "starting" || kind === "finishing") {
     const editor = document.querySelector(".name-edit");
@@ -2071,10 +2105,20 @@ function onRemote({ kind, report, error }) {
   } else if (state.recording) {
     recordingEnded(null, error);
   } else {
+    closeRemote(); // the error is behind these
+    closeScreenSheet();
     state.busy = false;
     showError(error);
     updateDock();
   }
+}
+
+/// Mention the shortcut that works in every application.
+async function showShortcut() {
+  const { label, available } = await invoke("shortcut");
+  $("record").title = "Start or stop with the space bar" + (available
+    ? `, or ${label} from any app`
+    : `. The shortcut for other apps, ${label}, is taken by another app`);
 }
 
 // ------------------------------------------------------------------ setup --
@@ -2143,6 +2187,7 @@ async function init() {
   $("remote-off").addEventListener("click", turnOffRemote);
   $("remote-copy").addEventListener("click", copyRemoteUrl);
   tauri.event?.listen("remote", (e) => onRemote(e.payload));
+  showShortcut().catch(() => {}); // only a tooltip
   if (!/Mac/.test(navigator.platform)) $("reveal").textContent = "Show folder";
 
   // Space bar starts/stops recording (unless typing or a button has focus).

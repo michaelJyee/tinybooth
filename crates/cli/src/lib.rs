@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use tinybooth_core::studio::default_output_root;
-use tinybooth_core::{DeviceInfo, DeviceKind, Profile, ProfileStore, Selector, Studio};
+use tinybooth_core::{DeviceInfo, DeviceKind, DiskLevel, Profile, ProfileStore, Selector, Studio};
 
 use crate::ui::Style;
 
@@ -207,25 +207,37 @@ fn record(
         "{}",
         ui::recording_header(&dir, &devices, until.as_deref(), out.style)
     )?;
+    // The worst disk warning printed so far.
+    let mut warned = DiskLevel::Fine;
+    if let Some(disk) = studio.status().disk {
+        writeln!(out.out, "{}", ui::disk_space(&disk, out.style))?;
+        warned = disk.level;
+    }
     out.out.flush()?;
 
     let began = Instant::now();
     let mut last_draw = Instant::now() - Duration::from_secs(1);
     while !stop.load(Ordering::SeqCst) && duration.is_none_or(|d| began.elapsed() < d) {
         std::thread::sleep(Duration::from_millis(50));
-        if out.live && last_draw.elapsed() >= Duration::from_millis(100) {
+        if last_draw.elapsed() >= Duration::from_millis(100) {
             last_draw = Instant::now();
             let status = studio.status();
             if status.busy {
                 continue;
             }
-            // \r returns to the line start; \x1b[K clears the rest of it.
-            write!(
-                out.out,
-                "\r{}\x1b[K",
-                ui::status_line(status.elapsed_ms, &status.tracks, out.style)
-            )?;
-            out.out.flush()?;
+            let low_disk = status.disk.filter(|d| d.level > DiskLevel::Fine);
+            if out.live {
+                let line = ui::status_line(status.elapsed_ms, &status.tracks, out.style);
+                let warning = low_disk.map(|d| format!("  {}", ui::disk_space(&d, out.style)));
+                // \r returns to the line start; \x1b[K clears the rest of it.
+                write!(out.out, "\r{line}{}\x1b[K", warning.unwrap_or_default())?;
+                out.out.flush()?;
+            } else if let Some(disk) = low_disk.filter(|d| d.level > warned) {
+                // No status line, say in a log file: once per kind of warning.
+                writeln!(out.out, "{}", ui::disk_space(&disk, out.style))?;
+                out.out.flush()?;
+                warned = disk.level;
+            }
         }
     }
     if out.live {
@@ -315,6 +327,10 @@ mod tests {
     }
 
     fn run_with(store: &ProfileStore, args: &[&str]) -> (Result<()>, String) {
+        run_on(&studio(), store, args)
+    }
+
+    fn run_on(studio: &Studio, store: &ProfileStore, args: &[&str]) -> (Result<()>, String) {
         let cli = Cli::try_parse_from(std::iter::once("tinybooth").chain(args.iter().copied())).unwrap();
         let mut buf = Vec::new();
         let result = {
@@ -323,7 +339,7 @@ mod tests {
                 style: Style::PLAIN,
                 live: false,
             };
-            run(cli, &studio(), store, &mut out, &AtomicBool::new(false))
+            run(cli, studio, store, &mut out, &AtomicBool::new(false))
         };
         (result, String::from_utf8(buf).unwrap())
     }
@@ -474,6 +490,30 @@ mod tests {
         assert!(text.contains("✓ mic2-usb-microphone-b.wav"), "{text}");
         let sessions: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
         assert_eq!(sessions.len(), 1);
+    }
+
+    #[test]
+    fn says_how_much_fits_on_the_disk() {
+        let record_with = |free| {
+            let dir = tempfile::tempdir().unwrap();
+            let studio = Studio::new(Box::new(FakeBackend::demo().with_free_space(free)));
+            let store = ProfileStore::new(dir.path().join("config"));
+            let folder = dir.path().join("out");
+            let args = ["record", "cam:0", "-d", "0.2", "-o", folder.to_str().unwrap()];
+            let (result, text) = run_on(&studio, &store, &args);
+            (result, text, folder.exists())
+        };
+        let (result, text, _) = record_with(20_000_000_000);
+        result.unwrap();
+        assert!(text.contains("\nDisk space: about 3.5 h left\n"), "{text}");
+        let (result, text, _) = record_with(1_000_000_000);
+        result.unwrap();
+        assert!(text.contains("\n⚠ Disk space: about 10 min left\n"), "{text}");
+        assert_eq!(text.matches("Disk space").count(), 1, "{text}");
+
+        let (result, text, folder_made) = record_with(0);
+        assert!(result.unwrap_err().to_string().contains("the disk is full"));
+        assert!(!text.contains("Recording to") && !folder_made, "{text}");
     }
 
     #[test]

@@ -34,30 +34,17 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use tinybooth_core::backend::KeepAwake;
-use tinybooth_core::{DeviceInfo, DeviceKind, HealthLevel};
+use tinybooth_core::{DeviceInfo, DeviceKind, DiskStatus, HealthLevel};
 use tokio::sync::oneshot;
 
-use crate::commands::{CmdResult, ReportView};
-use crate::recorder::{Outcome, Phase, Recorder};
+use crate::commands::CmdResult;
+use crate::recorder::{Notify, Outcome, Phase, Recorder};
 
 /// Tried first, so the address tends to stay the same; else any free port.
 const PORT: u16 = 8466;
 /// A phone that asked for the status this recently counts as connected.
 const CONNECTED_FOR: Duration = Duration::from_secs(4);
 const KEY_HEADER: &str = "x-tinybooth-key";
-
-/// What the phone did, for the window to follow.
-#[derive(Clone, Debug, Serialize)]
-#[serde(tag = "kind", rename_all = "lowercase")]
-pub enum RemoteEvent {
-    Starting,
-    Recording,
-    Finishing,
-    Saved { report: ReportView },
-    Failed { error: String },
-}
-
-type Notify = Arc<dyn Fn(RemoteEvent) + Send + Sync>;
 
 /// The remote as the window shows it.
 #[derive(Clone, Debug, Default, Serialize)]
@@ -81,6 +68,8 @@ struct PhoneView {
     profile: String,
     /// The switched-on inputs.
     inputs: Vec<PhoneInput>,
+    /// How much recording time fits on the disk, if that's known.
+    disk: Option<DiskStatus>,
     last: Option<Outcome>,
 }
 
@@ -129,10 +118,10 @@ struct Server {
 }
 
 impl Remote {
-    pub fn new(recorder: Arc<Recorder>, notify: impl Fn(RemoteEvent) + Send + Sync + 'static) -> Self {
+    pub fn new(recorder: Arc<Recorder>, notify: Notify) -> Self {
         Remote {
             recorder,
-            notify: Arc::new(notify),
+            notify,
             running: Mutex::new(None),
         }
     }
@@ -292,38 +281,20 @@ async fn start(State(server): State<Arc<Server>>, headers: HeaderMap, Json(press
     if let Err(refused) = server.check(&headers) {
         return refused;
     }
-    let claim = match server.recorder.claim_start(Some(press.take)) {
-        Ok(claim) => claim,
-        Err(e) => return refuse(StatusCode::CONFLICT, e),
-    };
-    let notify = server.notify.clone();
-    notify(RemoteEvent::Starting);
-    tauri::async_runtime::spawn_blocking(move || {
-        notify(match claim.run() {
-            Ok(_) => RemoteEvent::Recording,
-            Err(error) => RemoteEvent::Failed { error },
-        });
-    });
-    StatusCode::ACCEPTED.into_response()
+    match server.recorder.start_and_tell(Some(press.take), &server.notify) {
+        Ok(()) => StatusCode::ACCEPTED.into_response(),
+        Err(e) => refuse(StatusCode::CONFLICT, e),
+    }
 }
 
 async fn stop(State(server): State<Arc<Server>>, headers: HeaderMap, Json(press): Json<Press>) -> Response {
     if let Err(refused) = server.check(&headers) {
         return refused;
     }
-    let claim = match server.recorder.claim_stop(Some(press.take)) {
-        Ok(claim) => claim,
-        Err(e) => return refuse(StatusCode::CONFLICT, e),
-    };
-    let notify = server.notify.clone();
-    notify(RemoteEvent::Finishing);
-    tauri::async_runtime::spawn_blocking(move || {
-        notify(match claim.run() {
-            Ok(report) => RemoteEvent::Saved { report },
-            Err(error) => RemoteEvent::Failed { error },
-        });
-    });
-    StatusCode::ACCEPTED.into_response()
+    match server.recorder.stop_and_tell(Some(press.take), &server.notify) {
+        Ok(()) => StatusCode::ACCEPTED.into_response(),
+        Err(e) => refuse(StatusCode::CONFLICT, e),
+    }
 }
 
 fn phone_view(recorder: &Recorder) -> PhoneView {
@@ -358,6 +329,7 @@ fn phone_view(recorder: &Recorder) -> PhoneView {
             })
             .collect(),
         profile: profile.map(|p| p.name).unwrap_or_default(),
+        disk: status.disk,
         last: now.last,
     }
 }
@@ -442,12 +414,13 @@ mod tests {
         let (dir, recorder) = recorder(inputs);
         let events = Arc::new(Mutex::new(Vec::new()));
         let log = events.clone();
-        let remote = Remote::new(recorder, move |event| {
+        let notify = move |event| {
             let json = serde_json::to_value(&event).unwrap();
             log.lock()
                 .unwrap()
                 .push(json["kind"].as_str().unwrap().to_owned());
-        });
+        };
+        let remote = Remote::new(recorder, Arc::new(notify));
         remote.turn_on().unwrap();
         let (port, key) = {
             let running = remote.lock();

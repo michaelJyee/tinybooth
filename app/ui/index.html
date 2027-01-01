@@ -167,6 +167,9 @@
     <button class="banner-close" id="banner-close" aria-label="Dismiss">×</button>
   </div>
 
+  <!-- Shown when little recording time is left on the disk. -->
+  <div class="banner disk-warning" id="disk-warning" role="status" hidden></div>
+
   <main id="sources" aria-live="polite">
     <p class="empty">Looking for devices…</p>
   </main>
@@ -176,7 +179,11 @@
       <span class="record-glyph" aria-hidden="true"></span>
       <span class="record-label" id="record-label">Record</span>
     </button>
-    <div class="dock-sub" id="dock-sub" data-tauri-drag-region>Turn on an input to record</div>
+    <div class="dock-text" data-tauri-drag-region>
+      <div class="dock-sub" id="dock-sub" data-tauri-drag-region>Turn on an input to record</div>
+      <!-- How much recording time fits on the disk. -->
+      <div class="dock-sub" id="disk" title="An estimate, for the inputs that are switched on" data-tauri-drag-region hidden></div>
+    </div>
     <button class="remote-button" id="remote-button" title="Record from your phone">
       <span class="remote-dot" aria-hidden="true"></span>Phone remote
     </button>

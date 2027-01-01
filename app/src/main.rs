@@ -5,6 +5,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod commands;
+mod menubar;
 mod recorder;
 mod remote;
 
@@ -17,7 +18,8 @@ use tinybooth_core::profile::config_dir;
 use tinybooth_core::{DeviceKind, FrameSize, Permission, ProfileStore, Status, Studio, VideoMode};
 
 use crate::commands::{CmdResult, DeviceView, ProfilesView, ReportView};
-use crate::recorder::Recorder;
+use crate::menubar::ShortcutView;
+use crate::recorder::{Notify, Recorder};
 use crate::remote::{Remote, RemoteView};
 
 type SharedStudio = Arc<Studio>;
@@ -334,6 +336,23 @@ fn reveal(path: String) -> CmdResult<()> {
     commands::reveal(&PathBuf::from(path))
 }
 
+/// The shortcut that works in any application (see `menubar.rs`).
+#[tauri::command]
+fn shortcut(shortcut: State<'_, ShortcutView>) -> ShortcutView {
+    shortcut.inner().clone()
+}
+
+/// Bring the window to the front, wherever it is.
+fn show_window(app: &tauri::AppHandle) {
+    #[cfg(target_os = "macos")]
+    let _ = app.show(); // in case the whole app is hidden (Command+H)
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
 /// If a recording is running when the user quits, finish the files first.
 fn stop_then_exit(app: &tauri::AppHandle) {
     let studio = app.state::<SharedStudio>().inner().clone();
@@ -355,7 +374,7 @@ fn main() {
         "profiles"
     };
     let profiles: SharedProfiles = Arc::new(Mutex::new(ProfileStore::new(config_dir().join(profile_dir))));
-    // The window and the phone remote both record through this.
+    // The window, the phone remote and the menu bar all record through this.
     let recorder = Arc::new(Recorder::new(studio.clone(), profiles.clone()));
 
     let app = tauri::Builder::default()
@@ -365,22 +384,21 @@ fn main() {
         // instead. Registered first, so the second copy quits before it
         // opens any device.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.unminimize();
-                let _ = window.show();
-                let _ = window.set_focus();
-            }
+            show_window(app)
         }))
         .plugin(tauri_plugin_dialog::init())
         .manage(studio)
         .manage(profiles)
         .manage(recorder.clone())
         .setup(move |app| {
-            // Tell the window what the phone does, so it can follow along.
+            // Tell the window what the phone or the menu bar does, so it can
+            // follow along.
             let handle = app.handle().clone();
-            app.manage(Arc::new(Remote::new(recorder, move |event| {
+            let notify: Notify = Arc::new(move |event| {
                 let _ = handle.emit("remote", event);
-            })));
+            });
+            app.manage(Arc::new(Remote::new(recorder.clone(), notify.clone())));
+            app.manage(menubar::set_up(app.handle(), recorder, notify, show_window));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -389,6 +407,7 @@ fn main() {
             stop_recording,
             set_remote,
             remote_state,
+            shortcut,
             status,
             select_devices,
             profiles_state,

@@ -56,6 +56,12 @@ pub enum Error {
     #[error("{0}")]
     Profile(String),
 
+    /// Not even a few seconds would fit.
+    #[error(
+        "there is no room left to record in {folder}: the disk is full. Free up some space, or save to another disk"
+    )]
+    DiskFull { folder: PathBuf },
+
     #[error("{action} {path}: {source}")]
     Io {
         action: &'static str,

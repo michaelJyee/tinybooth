@@ -23,6 +23,7 @@
       "bits_per_second": 1536000
     }
   ],
+  "disk": { "level": "fine", "text": "about 3 h left" },
   "last": {
     "started": true,
     "duration_ms": 767000,

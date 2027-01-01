@@ -15,6 +15,7 @@
   --audio: #e3e8f1;
   --bar: #34507f;
   --mark: #f0a92b;
+  --mark-soft: #fff4d6;
   --rec: #d42c20;
   /* The phone remote's window */
   --button: #ececef;
@@ -45,6 +46,7 @@
     --audio: #232c3d;
     --bar: #86aaf0;
     --mark: #f0a92b;
+    --mark-soft: #332c12;
     --rec: #d8372a;
     --button: #313136;
     --link: #86aaf0;
@@ -70,6 +72,7 @@
   --audio: #232c3d;
   --bar: #86aaf0;
   --mark: #f0a92b;
+  --mark-soft: #332c12;
   --rec: #d8372a;
   --button: #313136;
   --link: #86aaf0;
@@ -247,6 +250,11 @@ body.recording .timer {
 }
 .banner span { flex: 1; }
 .banner-close { color: var(--muted); font-size: 16px; line-height: 1; }
+
+/* Little recording time left on the disk: yellow, then red. */
+.disk-warning { background: var(--mark-soft); font-weight: 600; }
+.disk-warning.critical { background: var(--accent); color: #fff; }
+.disk-warning[hidden] { display: none; }
 
 /* Source list ---------------------------------------------------------- */
 main {
@@ -707,6 +715,7 @@ button.description:hover { text-decoration: underline; text-underline-offset: 2p
 }
 body.busy .record-glyph { opacity: 0.6; }
 
+.dock-text { min-width: 0; }
 .dock-sub { color: var(--muted); font-size: 12px; min-width: 0; }
 
 /* Rows with a preview are tall: keep the switch and tag at the top. */
@@ -1372,7 +1381,7 @@ body.recording main { padding: 0 20px 16px; }
 
 /* Stop: the same red button, with a square instead of the dot. */
 body.recording .record-glyph { border-radius: 3px; }
-body.recording .dock-sub { display: flex; gap: 4px; line-height: 18px; white-space: nowrap; }
+body.recording #dock-sub { display: flex; gap: 4px; line-height: 18px; white-space: nowrap; }
 .dock-folder {
   min-width: 0;
   overflow: hidden;

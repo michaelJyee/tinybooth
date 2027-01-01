@@ -135,7 +135,7 @@ function screenFor(now) {
         button: "record", label: `${MARK}<span>Record</span>`,
       };
     case "ready":
-      return { title: "Ready", time: true, button: "record", label: `${MARK}<span>Record</span>`, press: "start" };
+      return { title: "Ready", time: true, ...lowDisk(), button: "record", label: `${MARK}<span>Record</span>`, press: "start" };
     case "empty":
       return {
         title: "Nothing to record", lines: ["Turn on an input on your Mac"],
@@ -146,7 +146,7 @@ function screenFor(now) {
     case "recording": {
       const label = state.hold ? "Keep holding…" : state.tapped ? "Hold to stop" : "Stop";
       return {
-        look: "is-rec", dot: true, title: "Recording", time: true, warn: warning(),
+        look: "is-rec", dot: true, title: "Recording", time: true, warn: warning(), ...lowDisk(),
         button: state.hold ? "stop is-holding" : "stop", label: `${MARK}<span>${label}</span>`, press: "stop",
         hint: state.hold ? "Let go to keep recording"
           : state.tapped ? `<button class="alt" data-stop-now>Can’t hold? Tap here to stop</button>` : "Hold to stop",
@@ -199,6 +199,15 @@ function warning() {
   const problem = problemOf(bad[0]);
   const said = problem.charAt(0).toLowerCase() + problem.slice(1);
   return problem.startsWith("Dropping") ? `${bad[0].name} is ${said}` : `${bad[0].name}: ${said}`;
+}
+
+/// The warning if little recording time is left on the Mac's disk. An input
+/// that has a problem goes first (see `warning`), unless the disk is almost full.
+function lowDisk() {
+  const { disk } = state.status;
+  if (disk?.level === "critical") return { warn: `Your Mac’s disk is almost full: ${disk.text}`, urgent: true };
+  if (disk?.level !== "low" || (state.status.phase === "recording" && warning())) return {};
+  return { warn: `Low disk space on your Mac: ${disk.text}` };
 }
 
 /// "30 fps · 24 Mb/s"
@@ -274,6 +283,7 @@ function draw() {
   drawTime();
 
   $("side").classList.toggle("is-empty", !!s.alone);
+  $("warn").classList.toggle("is-urgent", !!s.urgent);
   setHtml($("warn"), s.warn ? `${BAD(24)}<span>${escapeHtml(s.warn)}</span>` : "");
   drawInputs(["connecting", "lost", "expired", "empty"].includes(now) ? [] : state.status.inputs);
 

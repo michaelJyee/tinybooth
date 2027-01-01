@@ -14,6 +14,7 @@
   --good: #2fa84f;
   --warn: #e0a100;
   --warnbg: #fff4d6;
+  --urgent: #c9281e; /* behind white text, in dark mode too */
   --top: env(safe-area-inset-top, 0px);
   --bot: env(safe-area-inset-bottom, 0px);
   --side: max(env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
@@ -151,6 +152,7 @@ button:focus-visible { outline: 3px solid var(--blue); outline-offset: 3px; }
   line-height: 21px;
   font-weight: 600;
 }
+.warn.is-urgent { background: var(--urgent); color: #fff; }
 .inputs:empty { display: none; }
 .inputs {
   flex: 0 1 auto;

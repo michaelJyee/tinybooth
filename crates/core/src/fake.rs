@@ -7,7 +7,8 @@
 //!
 //! Failures can be injected (`failing_open`, `failing_start`, ...) to test that
 //! the session code cleans up properly when hardware misbehaves, and health
-//! problems can be simulated (`with_health`, `dropping_while_recording`).
+//! problems can be simulated (`with_health`, `with_sound`,
+//! `dropping_while_recording`).
 
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
@@ -21,7 +22,7 @@ use crate::backend::{Backend, KeepAwake, Permission, RecordContext, Source, Trac
 use crate::clock::SharedClock;
 use crate::device::{DeviceInfo, DeviceKind};
 use crate::error::{Error, Result};
-use crate::health::{Health, HealthLevel};
+use crate::health::{Health, HealthLevel, SoundWarning};
 use crate::preview::{Preview, PreviewSlot, encode_bgra_jpeg};
 
 /// A shared, append-only list of what the fake backend was asked to do,
@@ -58,7 +59,9 @@ pub struct FakeBackend {
     level: f32,
     permission: Permission,
     health: HashMap<String, HealthLevel>,
+    sound: HashMap<String, SoundWarning>,
     drops_while_recording: HashMap<String, u64>,
+    free_space: Option<u64>,
 }
 
 impl FakeBackend {
@@ -75,7 +78,9 @@ impl FakeBackend {
             level: 0.5,
             permission: Permission::Granted,
             health: HashMap::new(),
+            sound: HashMap::new(),
             drops_while_recording: HashMap::new(),
+            free_space: None,
         }
     }
 
@@ -155,9 +160,21 @@ impl FakeBackend {
         self
     }
 
+    /// Make a microphone that is otherwise fine silent or too loud.
+    pub fn with_sound(mut self, device_id: &str, warning: SoundWarning) -> Self {
+        self.sound.insert(device_id.into(), warning);
+        self
+    }
+
     /// Pretend the device loses data `n` times during each recording.
     pub fn dropping_while_recording(mut self, device_id: &str, n: u64) -> Self {
         self.drops_while_recording.insert(device_id.into(), n);
+        self
+    }
+
+    /// Pretend this many bytes are free on the disk (default: unknown).
+    pub fn with_free_space(mut self, bytes: u64) -> Self {
+        self.free_space = Some(bytes);
         self
     }
 
@@ -201,8 +218,13 @@ impl Backend for FakeBackend {
             fail_start: is(&self.fail_start),
             fail_stop: is(&self.fail_stop),
             start_latency: self.start_latency,
-            level: self.level,
+            level: match self.sound.get(&device.id) {
+                Some(SoundWarning::NoSound) => 0.0,
+                Some(SoundWarning::TooLoud) => 1.0,
+                None => self.level,
+            },
             health_level: self.health.get(&device.id).copied().unwrap_or(HealthLevel::Good),
+            sound: self.sound.get(&device.id).copied(),
             drops_per_recording: self.drops_while_recording.get(&device.id).copied().unwrap_or(0),
             dropouts: AtomicU64::new(0),
             previews,
@@ -231,6 +253,10 @@ impl Backend for FakeBackend {
         };
         self.log.push(format!("awake {what}"));
         Some(Box::new(FakeAwake(self.log.clone())))
+    }
+
+    fn free_space(&self, _folder: &Path) -> Option<u64> {
+        self.free_space
     }
 }
 
@@ -279,6 +305,7 @@ struct FakeSource {
     start_latency: Duration,
     level: f32,
     health_level: HealthLevel,
+    sound: Option<SoundWarning>,
     drops_per_recording: u64,
     dropouts: AtomicU64,
     previews: PreviewSlot,
@@ -336,6 +363,10 @@ impl Source for FakeSource {
         (self.device.kind == DeviceKind::Microphone).then_some(self.level)
     }
 
+    fn fixed_bits_per_second(&self) -> Option<u64> {
+        (self.device.kind == DeviceKind::Microphone).then_some(1_536_000)
+    }
+
     fn health(&self) -> Health {
         let dropouts = self.dropouts.load(Ordering::Relaxed);
         let (rate, bits) = match self.device.kind {
@@ -344,8 +375,9 @@ impl Source for FakeSource {
             DeviceKind::Screen => (None, self.recording.as_ref().map(|_| 12_000_000)),
         };
         let slow = self.health_level == HealthLevel::Struggling;
+        let sound = self.sound.filter(|_| self.health_level == HealthLevel::Good);
         Health {
-            level: self.health_level,
+            level: sound.map_or(self.health_level, |_| HealthLevel::Struggling),
             rate: rate.map(|r| if slow { r * 0.7 } else { r }),
             expected_rate: rate,
             max_rate: (self.device.kind == DeviceKind::Screen).then_some(30.0),
@@ -355,8 +387,9 @@ impl Source for FakeSource {
             reason: match self.health_level {
                 HealthLevel::Struggling => Some("running slow (21 of 30/s)".into()),
                 HealthLevel::Dropping => Some("data lost".into()),
-                _ => None,
+                _ => sound.map(|s| s.text().into()),
             },
+            sound,
         }
     }
 

@@ -261,9 +261,10 @@ they only run with `cargo test -- --ignored`.
 | [`manifest.rs`](../crates/core/src/manifest.rs) | `session.json`: its fields, reading and writing (atomically). |
 | [`studio.rs`](../crates/core/src/studio.rs) | `Studio`: a thread-safe wrapper holding the backend, the switched-on ("armed") devices and at most one running session; checks permissions; reports `Status` (level, health, preview number per device) for the UI. |
 | [`health.rs`](../crates/core/src/health.rs) | The green/yellow/red rules (`classify`), the lock-free `HealthMeter` capture code reports to, and `GapDetector`, which spots missing data from timestamps. See [section 6](#6-health-and-previews). |
+| [`disk.rs`](../crates/core/src/disk.rs) | How much recording time fits on the disk: `DiskWatch` (the free space, asked for on a background thread), the data rates, and `DiskStatus` (the warning and its words). See [Time left on the disk](#time-left-on-the-disk). |
 | [`profile.rs`](../crates/core/src/profile.rs) | `Profile` (inputs to record, a name for each, the output folder), matching saved inputs to connected devices, and `ProfileStore`, which keeps one JSON file per profile. See [Profiles](#profiles) below. |
 | [`preview.rs`](../crates/core/src/preview.rs) | `PreviewSlot` (the newest preview image of a camera) and the BGRA→JPEG encoder. |
-| [`level.rs`](../crates/core/src/level.rs) | Audio peak / dBFS math and a lock-free `LevelMeter`. |
+| [`level.rs`](../crates/core/src/level.rs) | Audio peak / dBFS math, what counts as silent or clipping, and a lock-free `LevelMeter`. |
 | [`fake.rs`](../crates/core/src/fake.rs) | `FakeBackend`: pretend devices, failures you can switch on, and an event log for tests. |
 | [`error.rs`](../crates/core/src/error.rs) | The single `Error` type. Messages say what went wrong and what to do. |
 
@@ -278,6 +279,7 @@ sound card ─► cpal callback (real-time thread)        mic thread
               • update the level meter + health         │  while recording:
               • look for gaps in the capture times      │
               • push the buffer into a channel ────────► WavSink ─► micN.wav
+                                                          (+ silence for gaps)
 ```
 
 The microphone opens when you switch it on, so its meter and health light
@@ -306,6 +308,8 @@ buffers to a channel. See
 - [`window.rs`](../crates/macos/src/window.rs): resizes another application's
   window to the shape chosen for its video, with Apple events
   (what AppleScript sends), which macOS allows one application at a time.
+- [`disk.rs`](../crates/macos/src/disk.rs): the free space on a disk, as Finder
+  counts it.
 - [`permissions.rs`](../crates/macos/src/permissions.rs): asks macOS for
   camera, microphone and screen access.
 - [`actor.rs`](../crates/macos/src/actor.rs): the thread-per-device pattern,
@@ -318,7 +322,7 @@ buffers to a channel. See
 `tinybooth_platform::backend()` returns everything this computer can record:
 `MacBackend` + `AudioBackend` on macOS, `AudioBackend` elsewhere, or
 `FakeBackend` when `TINYBOOTH_FAKE=1` is set. In fake mode `cam2` is shown
-as yellow and `mic2` as red, so every health colour can be seen without
+as yellow, `mic1` as silent and `mic2` as red, so every health colour can be seen without
 hardware.
 
 ### `crates/cli`: the `tinybooth` command
@@ -351,13 +355,19 @@ using the system's own web view, and lets its JavaScript call Rust functions.
   the list meanwhile. It also
   makes sure quitting during a recording finishes the files first.
 - `src/commands.rs`: what those commands do, as plain testable functions.
-- `src/recorder.rs`: starting and stopping, shared by the window and the phone
-  remote, so that only one of them can do it at a time.
+- `src/recorder.rs`: starting and stopping, shared by the window, the phone
+  remote and the menu bar, so that only one of them can do it at a time.
 - `src/remote.rs`: the phone remote, a small web server (using
   [axum](https://docs.rs/axum)) that only runs while switched on. The top of
   the file lists its requests and explains the secret key. When the phone
   starts or stops, Rust does the work and sends the window a `remote` event,
   which `onRemote` in `app.js` follows.
+- `src/menubar.rs`: the menu bar item and the shortcut that works in any
+  application. They start and stop the same way as the phone, with the same
+  `remote` events. If something goes wrong, they also bring the window forward.
+  The shortcut uses Tauri's
+  [global-shortcut](https://v2.tauri.app/plugin/global-shortcut/) plugin, which
+  registers one key combination with macOS and needs no permission.
 - `remote/`: the page the phone gets. `screenFor` in `remote.js` says what each
   state shows, `draw` puts it on the page.
 - `tauri.conf.json`: window size, app name, bundle settings.
@@ -439,8 +449,8 @@ Following one click through the code:
    clearly if one is unplugged) and its folder.
 3. **Studio** (`studio.rs` → `start`): locks its state (so two recordings
    can't start at once), checks OS permissions for every kind being
-   recorded, opens any device that isn't open yet (the CLI's case), and
-   hands the open sources to `session::begin`.
+   recorded, refuses if the disk is full, opens any device that isn't open
+   yet (the CLI's case), and hands the open sources to `session::begin`.
 4. **Session** (`session.rs` → `begin`):
    1. creates `~/Movies/Tinybooth/<date_time>/` (never reusing a folder);
    2. notes each source's dropout count so far (to count only this take's);
@@ -485,6 +495,21 @@ Separate files are only useful if you can line them up. The approach:
   track. An editor (or a future auto-sync tool) shifts each track by that
   amount.
 
+**Filling gaps.** A WAV file has no timestamps: each sample simply plays
+after the one before it. If a microphone lost half a second and the next
+buffer was written straight after the last one, the rest of the track would
+play half a second early. So the audio callback sends the length of the gap
+along with the buffer that followed it, and the mic thread first writes that
+much silence (`Take::write` in [`lib.rs`](../crates/audio/src/lib.rs)).
+
+- A gap before a take's first buffer isn't filled: the start offset already
+  covers it.
+- A gap is rarely a whole number of samples, so the *total* is rounded, not
+  each gap. Otherwise small errors would add up.
+- Silence is written in small pieces, so a long gap doesn't need much memory.
+- Losses of 4 ms or less can't be told apart from normal timing jitter, so
+  they are neither counted nor filled.
+
 **Clock drift.** Over a long recording, separate USB microphones slowly
 drift apart because each has its own crystal. Tinybooth records start
 offsets but doesn't (yet) resample audio. The guide recommends one audio
@@ -505,6 +530,7 @@ lock-free methods on it as data arrives:
 | `frames(n)` | camera frame delegate, audio callback | every frame / audio buffer |
 | `add_bytes(n)` / `set_bytes(n)` | audio callback / camera + screen actors | per buffer / every 250 ms (file size) |
 | `dropped(gap)` | `GapDetector` | a timestamp jumped further than expected |
+| `sound(samples)` | audio callback (microphones only) | every audio buffer |
 | `set_backlog(n)` | mic thread | buffers waiting to be written to disk |
 | `fail(msg)` | error callbacks, actors | device error, camera stopped, disk error |
 
@@ -513,7 +539,8 @@ bits per second, dropouts, a reason), using the rules in `classify`:
 
 - **red** (`Dropping`): an error, a gap in the last 3 s, or no data for 2 s;
 - **yellow** (`Struggling`): disk backlog over 50 buffers, rate below 90 %
-  of expected, or a gap in the last 10 s;
+  of expected, or a gap in the last 10 s; also a microphone that is silent or
+  too loud (see below);
 - **green** (`Good`) otherwise; grey (`Unknown`) for the first second, while
   there isn't enough data to measure a rate.
 
@@ -524,9 +551,30 @@ overloaded system). For audio the tolerance is 4 ms. For video it's 2.5
 frames, so a camera that halves its frame rate in dim light shows *yellow*
 ("running slow") rather than *red*: nothing is lost, it's just slower.
 
+**Silent or too loud.** A muted microphone still sends data on time, so
+`sound` also looks at the samples:
+
+- **No sound**: 10 s in which no sample is louder than one step of 16-bit
+  sound (1/32768, about -90 dBFS). A muted microphone sends zeros; a working
+  one in a quiet room still hisses louder than that. One louder buffer clears it.
+- **Too loud**: at least 3 moments at full scale (0.999 or more) in one buffer,
+  because clipping flattens whole peaks while a click is one or two samples.
+  Held for 5 s.
+
+Each buffer only updates two times in the meter: when the silence began and when
+the sound last clipped. That needs no locks, and it doesn't matter who reads the
+health or how often. (`LevelMeter` can't be used for this: reading it resets
+it, so the app and the phone would take peaks from each other.) The warnings
+only show when the light would otherwise be green, so lost data and errors
+always come first. `Health.sound` tells the UI that a yellow light is about the
+sound: it gets its own explanation, and no "data lost" mark on the track sheet.
+A microphone counts as silent only if all its channels are.
+
 When a recording stops, the session subtracts the counts noted at the start,
 and writes the dropouts that happened *during the take* into
-`session.json` (`dropouts`, `lost_ms`).
+`session.json` (`dropouts`, `lost_ms`). Microphone gaps are also
+[filled with silence](#5-keeping-tracks-in-sync). That silence is not counted
+as data that arrived, and the level meter doesn't see it.
 
 ### Previews
 
@@ -549,6 +597,30 @@ frames. (Those skipped frames still count as captured for health, because
 they did reach the recording.) Previews can also be switched off entirely
 (`Studio::set_previews(false)`); the CLI never makes them.
 
+### Time left on the disk
+
+`Status::disk` says how much recording time still fits ([`disk.rs`](../crates/core/src/disk.rs)).
+It's the free space divided by how fast the switched-on inputs fill it:
+
+- **How fast.** A microphone's rate is known exactly (sample rate × channels ×
+  32 bits: `Source::fixed_bits_per_second`). Video depends on the picture, so
+  before recording `estimate` assumes a lot: 0.2 bits per pixel for cameras
+  (12 Mb/s at 1080p30) and 0.1 for screens (25 Mb/s at 4K). While recording,
+  `SteadyRate` moves from there to the measured rate over about a minute, as
+  video reaches the disk in bursts and the time shown shouldn't jump.
+- **How much is free.** `Backend::free_space` asks the operating system. An
+  external drive that's asleep can take many seconds to answer, so only
+  `DiskWatch`'s own thread ever waits for it. `status` takes the last answer,
+  and if that's over 5 s old, starts a thread to get a new one. After 30 s
+  without an answer the time left isn't shown.
+- **The folder** may not exist yet: then the nearest one above it counts. But a
+  missing `/Volumes/My Drive` is a drive that isn't plugged in, so unknown.
+
+Under 30 minutes is `Low` (yellow), under 5 `Critical` (red). Only a disk with
+less than 20 MB free stops a recording from starting, and that check waits 2 s at
+most. Nothing stops a running one. In tests, `FakeBackend::with_free_space`
+pretends how much is free, so no real disk has to be filled.
+
 ---
 
 ## 7. Threads: who runs where
@@ -557,10 +629,12 @@ they did reach the recording.) Previews can also be switched off entirely
 main thread        CLI: services the macOS run loop (permission prompts arrive here)
                    App: Tauri's event loop / UI
 worker thread      CLI: runs the command; App: Tauri's blocking pool runs commands
+menu bar thread    App: looks up the recording time 5 times a second (`menubar.rs`)
 per camera/screen  an "actor" thread owning that device's Apple objects;
                    it also wakes every 250 ms to update health (file size, errors)
 per camera         a dispatch queue running the video-frame delegate (health, preview)
 per microphone     cpal's real-time callback thread  +  a mic thread (writes WAV)
+disk               a short-lived thread asks for the free space every 5 s
 macOS queues       delegate callbacks ("did start", "did finish") from AVFoundation
                    and ScreenCaptureKit, which signal the actor through RecState
 ```
@@ -574,7 +648,7 @@ for the reply. To the session it looks like any other `Source`. Health and
 previews skip the actor: they live in a `HealthMeter` / `PreviewSlot` that
 any thread can read at any time.
 
-**The UI never waits.** `Studio::status` and `Studio::preview` use
+**The UI never waits.** `Studio::status`, `Studio::elapsed` and `Studio::preview` use
 `try_lock`: if the studio is busy (say, opening a camera, which takes a
 second), they answer "busy" immediately instead of freezing the window.
 
@@ -604,7 +678,9 @@ Dropping it lets the computer sleep again. On macOS it's a power assertion
 (`awake.rs`), which macOS also drops if the program crashes.
 
 WAV files have a 4 GB limit: about 6 hours for a mono 48 kHz microphone.
-RF64 support is on the roadmap.
+A track that reaches the limit, or has a gap too long to fit, stops there
+with an error. What was recorded up to then stays playable. RF64 support is
+on the roadmap.
 
 ---
 
@@ -613,13 +689,16 @@ RF64 support is on the roadmap.
 | Layer | How | Where |
 |---|---|---|
 | Core logic | Unit tests with `FakeBackend` and `ManualClock`: exact timings, injected failures (open/start/stop), cleanup, re-recording without reopening, threading | `crates/core/src/*.rs` |
-| Health rules | Every traffic-light rule, gap detection, rate/bitrate windows, a drop turning red → yellow → green over time | `crates/core/src/health.rs`, `crates/macos/src/camera.rs` |
+| Health rules | Every traffic-light rule, gap detection, rate/bitrate windows, a drop turning red → yellow → green over time, silent and too loud microphones | `crates/core/src/health.rs`, `crates/macos/src/camera.rs` |
+| Time left on the disk | Estimates, wording, thresholds, smoothing, missing folders, unknown free space, a disk that never answers | `crates/core/src/disk.rs`, `crates/core/src/studio.rs` |
 | Previews | Valid JPEGs from padded/unpadded buffers, size limits, rate limiting | `crates/core/src/preview.rs`, `crates/macos/src/camera.rs` |
 | Audio file writing | Writes real WAV files to temp folders and reads them back, including a simulated crash | `crates/audio/src/wav.rs` |
+| Microphone gaps | A pretend microphone that loses data, checking where the silence lands and how long it is | `crates/audio/src/lib.rs` |
 | macOS plumbing | Actor message passing, delegate state, 4K scaling, display listing | `crates/macos/src/*.rs` |
 | CLI text | Exact expected output for each piece of text | `crates/cli/src/ui.rs` |
 | CLI end-to-end | Runs the real `tinybooth` binary with `TINYBOOTH_FAKE=1` | `crates/cli/tests/cli.rs` |
 | App commands | Start/stop round trip, selecting devices, previews as `data:` URLs, error messages | `app/src/commands.rs` |
+| Menu bar and shortcut | Held keys and double presses, the time, what each state shows, start/stop/failure | `app/src/menubar.rs` |
 | Real hardware | `#[ignore]` tests listing real cameras/mics | `cargo test -- --ignored` |
 | UI visuals | Browser preview with a mock bridge | `tools/preview-ui.sh` |
 
@@ -681,7 +760,8 @@ sources are expected to behave.
   times; dropping it closes the device.
 - **Armed**: switched on in the app, so open (live preview and health) but
   not necessarily recording.
-- **Health**: green / yellow / red: is the device's data arriving on time?
+- **Health**: green / yellow / red: is the device's data arriving on time? For a
+  microphone also: is it silent or too loud?
 - **Dropout**: a gap where data from a device went missing.
 - **Session**: one press of record: a folder, several tracks, a manifest.
 - **Track**: one device's file within a session.

@@ -13,6 +13,14 @@ use tinybooth_core::{Error, Result};
 /// at most this much audio.
 pub const CHECKPOINT_EVERY: Duration = Duration::from_secs(2);
 
+/// The most audio one WAV file can hold. Its header stores sizes as 32-bit
+/// numbers, which stop at 4 GB; a little is kept free for the header itself.
+const MAX_SAMPLES: u64 = (u32::MAX as u64 - 1024) / 4;
+
+/// Silence is written in pieces of at most this many samples, so a long one
+/// needs no more memory than a short one.
+const SILENCE_CHUNK: usize = 4096;
+
 /// Writes interleaved `f32` samples to a 32-bit float WAV file.
 ///
 /// Float WAV keeps the microphone's full quality (nothing is rounded) and is
@@ -48,8 +56,10 @@ impl WavSink {
         })
     }
 
-    /// Append interleaved samples (`L R L R ...` for stereo).
+    /// Append interleaved samples (`L R L R ...` for stereo). Writes nothing
+    /// and fails if they don't fit in a WAV file any more.
     pub fn write(&mut self, interleaved: &[f32]) -> Result<()> {
+        self.check_room(interleaved.len() as u64)?;
         for &s in interleaved {
             self.writer
                 .write_sample(s)
@@ -58,6 +68,34 @@ impl WavSink {
         self.samples += interleaved.len() as u64;
         if self.last_checkpoint.elapsed() >= CHECKPOINT_EVERY {
             self.checkpoint()?;
+        }
+        Ok(())
+    }
+
+    /// Append this many frames of silence, on every channel. Writes nothing
+    /// and fails if they don't fit in a WAV file any more.
+    pub fn write_silence(&mut self, frames: u64) -> Result<()> {
+        let mut left = frames.saturating_mul(u64::from(self.channels));
+        // Check the whole length first, rather than fill the disk with hours
+        // of silence only to fail at the end.
+        self.check_room(left)?;
+        while left > 0 {
+            let n = left.min(SILENCE_CHUNK as u64);
+            self.write(&[0.0; SILENCE_CHUNK][..n as usize])?;
+            left -= n;
+        }
+        Ok(())
+    }
+
+    /// Fail if `samples` more would take the file past [`MAX_SAMPLES`].
+    /// Going on would overflow the sizes in the header and make the whole
+    /// file unreadable.
+    fn check_room(&self, samples: u64) -> Result<()> {
+        if self.samples.saturating_add(samples) > MAX_SAMPLES {
+            return Err(Error::Backend(format!(
+                "{} has reached the 4 GB limit of WAV files",
+                self.path.display()
+            )));
         }
         Ok(())
     }
@@ -164,6 +202,40 @@ mod tests {
         sink.checkpoint().unwrap();
         sink.write(&[0.2]).unwrap();
         assert_eq!(sink.frames(), 1);
+    }
+
+    #[test]
+    fn silence_longer_than_one_chunk_is_written_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.wav");
+        // Three channels: chunks end in the middle of a frame.
+        let mut sink = WavSink::create(&path, 48_000, 3).unwrap();
+        sink.write(&[0.5; 3]).unwrap();
+        sink.write_silence(10_000).unwrap();
+        sink.write(&[0.5; 3]).unwrap();
+        assert_eq!(sink.finish().unwrap(), 10_002);
+
+        let mut reader = hound::WavReader::open(&path).unwrap();
+        let samples: Vec<f32> = reader.samples::<f32>().map(|s| s.unwrap()).collect();
+        assert_eq!(samples.len(), 30_006);
+        assert!(samples[3..30_003].iter().all(|s| *s == 0.0));
+        assert_eq!(samples[30_003..], [0.5; 3]);
+    }
+
+    #[test]
+    fn a_full_file_refuses_more_and_stays_readable() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("full.wav");
+        let mut sink = WavSink::create(&path, 48_000, 1).unwrap();
+        sink.write(&[0.5; 2]).unwrap();
+        // Pretend 4 GB, less one sample, is already there.
+        sink.samples = MAX_SAMPLES - 1;
+        assert!(sink.write_silence(2).is_err());
+        assert!(sink.write_silence(u64::MAX).is_err());
+        assert!(sink.write(&[0.5; 2]).is_err());
+        sink.write(&[0.5]).unwrap(); // exactly full is fine
+        sink.finish().unwrap();
+        assert_eq!(hound::WavReader::open(&path).unwrap().len(), 3);
     }
 
     #[test]

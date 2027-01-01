@@ -13,8 +13,9 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tinybooth-core.workspace = true
 tinybooth-platform.workspace = true
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["tray-icon"] } # tray-icon: the menu bar item
 tauri-plugin-dialog = "2"
+tauri-plugin-global-shortcut = "2" # the shortcut that works in any application
 tauri-plugin-single-instance = "2"
 serde.workspace = true
 serde_json.workspace = true

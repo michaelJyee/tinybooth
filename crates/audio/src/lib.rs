@@ -16,6 +16,10 @@
 //!                                     audio is just measured and dropped)
 //! ```
 //!
+//! If the microphone loses data while recording, the mic thread writes
+//! silence of the same length in its place, so what follows stays in sync
+//! with the other tracks.
+//!
 //! The microphone is opened when you switch it on (so its meter and health
 //! light are live) and recording only decides whether the mic thread writes
 //! what arrives to a file. The real-time callback must never wait on the
@@ -146,8 +150,14 @@ const GAP_TOLERANCE: Duration = Duration::from_millis(4);
 
 /// What the real-time callback and the [`MicSource`] send to the mic thread.
 enum Msg {
-    /// Captured audio and the clock reading when it was captured.
-    Audio(Vec<f32>, Duration),
+    /// Captured audio.
+    Audio {
+        samples: Vec<f32>,
+        /// The clock reading when it was captured.
+        captured_at: Duration,
+        /// How much audio went missing just before it (usually zero).
+        gap: Duration,
+    },
     /// Start writing to this file.
     Start(WavSink, Sender<()>),
     /// Finish the file and report.
@@ -177,6 +187,15 @@ struct Shared {
     queued: Arc<AtomicU64>,
     sample_rate: u32,
     channels: u16,
+}
+
+impl Shared {
+    /// Note what the microphone hears: for the level meter, and to warn if it's
+    /// silent or too loud. Runs on the real-time audio thread.
+    fn listen(&self, samples: &[f32]) {
+        self.meter.record(samples);
+        self.health.sound(samples, self.channels);
+    }
 }
 
 impl MicSource {
@@ -261,6 +280,11 @@ impl Source for MicSource {
         Some(self.meter.take())
     }
 
+    fn fixed_bits_per_second(&self) -> Option<u64> {
+        // 32 bits per sample: see `WavSink`.
+        Some(u64::from(self.config.sample_rate()) * u64::from(self.config.channels()) * 32)
+    }
+
     fn health(&self) -> Health {
         self.health.snapshot()
     }
@@ -314,7 +338,34 @@ struct Writer {
 struct Take {
     sink: WavSink,
     first_media_at: Option<Duration>,
+    /// Length of all the gaps in this take so far…
+    lost: Duration,
+    /// …and the frames of silence written to fill them.
+    filled: u64,
     error: Option<Error>,
+}
+
+impl Take {
+    /// Write a buffer, after silence in place of the `gap` before it.
+    fn write(&mut self, samples: &[f32], gap: Duration, sample_rate: u32) -> Result<()> {
+        if !gap.is_zero() {
+            // A gap is rarely a whole number of frames. Rounding the total,
+            // not each gap, keeps the error below one frame however many
+            // gaps there are.
+            self.lost += gap;
+            let total = frames_in(self.lost, sample_rate);
+            self.sink.write_silence(total - self.filled)?;
+            self.filled = total;
+        }
+        self.sink.write(samples)
+    }
+}
+
+/// How many frames fit in `time`, to the nearest one. Whole-number math, so
+/// it's exact for any length.
+fn frames_in(time: Duration, sample_rate: u32) -> u64 {
+    const SECOND: u128 = 1_000_000_000; // in nanoseconds
+    ((time.as_nanos() * u128::from(sample_rate) + SECOND / 2) / SECOND) as u64
 }
 
 impl Writer {
@@ -322,11 +373,17 @@ impl Writer {
         Writer { shared, take: None }
     }
 
-    fn audio(&mut self, samples: &[f32], captured_at: Duration) {
+    fn audio(&mut self, samples: &[f32], captured_at: Duration, gap: Duration) {
         if let Some(take) = &mut self.take {
+            // The file begins with its first buffer, so a gap before that one
+            // is not part of it: the track's start offset covers it.
+            let gap = match take.first_media_at {
+                Some(_) => gap,
+                None => Duration::ZERO,
+            };
             take.first_media_at.get_or_insert(captured_at);
             if take.error.is_none() {
-                if let Err(e) = take.sink.write(samples) {
+                if let Err(e) = take.write(samples, gap, self.shared.sample_rate) {
                     self.shared.health.fail(format!("cannot write audio: {e}"));
                     take.error = Some(e);
                 }
@@ -338,6 +395,8 @@ impl Writer {
         self.take = Some(Take {
             sink,
             first_media_at: None,
+            lost: Duration::ZERO,
+            filled: 0,
             error: None,
         });
     }
@@ -369,14 +428,18 @@ impl Writer {
 fn pump(rx: &Receiver<Msg>, writer: &mut Writer) {
     while let Ok(msg) = rx.recv() {
         match msg {
-            Msg::Audio(samples, at) => {
+            Msg::Audio {
+                samples,
+                captured_at,
+                gap,
+            } => {
                 let left = writer
                     .shared
                     .queued
                     .fetch_sub(1, Ordering::Relaxed)
                     .saturating_sub(1);
                 writer.shared.health.set_backlog(left);
-                writer.audio(&samples, at);
+                writer.audio(&samples, captured_at, gap);
             }
             Msg::Start(sink, done) => {
                 writer.start(sink);
@@ -423,32 +486,16 @@ where
     f32: FromSample<T>,
 {
     let health = shared.health.clone();
-    let mut gaps = GapDetector::new(GAP_TOLERANCE);
-    let channels = u64::from(shared.channels.max(1));
-    let rate = f64::from(shared.sample_rate.max(1));
+    let mut input = Input::new(tx, shared);
     device
         .build_input_stream::<T, _, _>(
             config,
             move |data: &[T], info: &cpal::InputCallbackInfo| {
-                // This runs on the real-time audio thread: no locks, no disk.
                 let ts = info.timestamp();
+                let start = ts.capture.saturating_duration_since(StreamInstant::ZERO);
                 // The samples were captured slightly before this callback ran.
                 let latency = ts.callback.saturating_duration_since(ts.capture);
-                let captured_at = shared.clock.now().saturating_sub(latency);
-
-                let frames = data.len() as u64 / channels;
-                let length = Duration::from_secs_f64(frames as f64 / rate);
-                let start = ts.capture.saturating_duration_since(StreamInstant::ZERO);
-                if let Some(gap) = gaps.observe(start, length) {
-                    shared.health.dropped(gap);
-                }
-                shared.health.frames(frames);
-                shared.health.add_bytes(data.len() as u64 * 4);
-
-                let samples = to_f32(data);
-                shared.meter.record(&samples);
-                shared.queued.fetch_add(1, Ordering::Relaxed);
-                let _ = tx.send(Msg::Audio(samples, captured_at));
+                input.receive(data, start, latency);
             },
             move |err| health.fail(err.to_string()),
             None,
@@ -456,11 +503,61 @@ where
         .map_err(|e| format!("cannot open input stream: {e}"))
 }
 
+/// What the real-time callback does with each buffer, separate so it can be
+/// tested without audio hardware.
+struct Input {
+    tx: Sender<Msg>,
+    shared: Shared,
+    gaps: GapDetector,
+}
+
+impl Input {
+    fn new(tx: Sender<Msg>, shared: Shared) -> Self {
+        Input {
+            tx,
+            shared,
+            gaps: GapDetector::new(GAP_TOLERANCE),
+        }
+    }
+
+    /// A buffer arrived. `start` is its capture time on the sound card's
+    /// timeline, `latency` how long ago that was.
+    ///
+    /// This runs on the real-time audio thread: no locks, no disk.
+    fn receive<T>(&mut self, data: &[T], start: Duration, latency: Duration)
+    where
+        T: SizedSample,
+        f32: FromSample<T>,
+    {
+        let shared = &self.shared;
+        let captured_at = shared.clock.now().saturating_sub(latency);
+
+        let frames = data.len() as u64 / u64::from(shared.channels.max(1));
+        let length = Duration::from_secs_f64(frames as f64 / f64::from(shared.sample_rate.max(1)));
+        let gap = self.gaps.observe(start, length);
+        if let Some(gap) = gap {
+            shared.health.dropped(gap);
+        }
+        shared.health.frames(frames);
+        shared.health.add_bytes(data.len() as u64 * 4);
+
+        let samples = to_f32(data);
+        shared.listen(&samples);
+        shared.queued.fetch_add(1, Ordering::Relaxed);
+        // Only the gap's length goes along; the mic thread makes the silence.
+        let _ = self.tx.send(Msg::Audio {
+            samples,
+            captured_at,
+            gap: gap.unwrap_or_default(),
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    use tinybooth_core::{HealthLevel, ManualClock};
+    use tinybooth_core::{HealthLevel, ManualClock, SoundWarning};
 
     fn shared(clock: SharedClock) -> Shared {
         Shared {
@@ -475,8 +572,12 @@ mod tests {
 
     fn audio(tx: &Sender<Msg>, s: &Shared, samples: Vec<f32>, at_ms: u64) {
         s.queued.fetch_add(1, Ordering::Relaxed);
-        tx.send(Msg::Audio(samples, Duration::from_millis(at_ms)))
-            .unwrap();
+        tx.send(Msg::Audio {
+            samples,
+            captured_at: Duration::from_millis(at_ms),
+            gap: Duration::ZERO,
+        })
+        .unwrap();
     }
 
     #[test]
@@ -530,6 +631,245 @@ mod tests {
         s.health.fail("cannot write audio: disk full");
         assert_eq!(s.health.snapshot().level, HealthLevel::Dropping);
         assert!(writer.stop().is_err());
+    }
+
+    /// A pretend microphone at 48 kHz, connected to the real [`Input`] and
+    /// [`Writer`]. Every sample it delivers is 0.5, so silence stands out.
+    struct TestMic {
+        clock: Arc<ManualClock>,
+        input: Input,
+        rx: Receiver<Msg>,
+        writer: Writer,
+        /// Capture time of the next buffer.
+        now: Duration,
+        dir: tempfile::TempDir,
+    }
+
+    impl TestMic {
+        fn new(channels: u16) -> Self {
+            let clock = Arc::new(ManualClock::new());
+            let shared = Shared {
+                channels,
+                ..shared(clock.clone())
+            };
+            let (tx, rx) = mpsc::channel();
+            TestMic {
+                clock,
+                input: Input::new(tx, shared.clone()),
+                rx,
+                writer: Writer::new(shared),
+                now: Duration::from_secs(1),
+                dir: tempfile::tempdir().unwrap(),
+            }
+        }
+
+        fn start(&self) {
+            let path = self.dir.path().join("t.wav");
+            let sink = WavSink::create(&path, 48_000, self.input.shared.channels).unwrap();
+            self.input.tx.send(Msg::Start(sink, mpsc::channel().0)).unwrap();
+        }
+
+        /// Deliver 480 frames (10 ms).
+        fn buffer(&mut self) {
+            let data = vec![0.5f32; 480 * usize::from(self.input.shared.channels)];
+            self.input.receive(&data, self.now, Duration::ZERO);
+            self.now += ms(10);
+        }
+
+        /// Lose this much audio.
+        fn lose(&mut self, gap: Duration) {
+            self.now += gap;
+        }
+
+        /// Stop recording and let the mic thread's loop handle everything
+        /// sent so far.
+        fn stop(&mut self) -> Result<TrackStats> {
+            let (done_tx, done_rx) = mpsc::channel();
+            self.input.tx.send(Msg::Stop(done_tx)).unwrap();
+            self.input.tx.send(Msg::Close).unwrap();
+            pump(&self.rx, &mut self.writer);
+            done_rx.recv().unwrap()
+        }
+
+        /// The file as stretches of sound (`true`) or silence, in frames.
+        fn file(&self) -> Vec<(bool, usize)> {
+            let mut reader = hound::WavReader::open(self.dir.path().join("t.wav")).unwrap();
+            let samples: Vec<f32> = reader.samples::<f32>().map(|s| s.unwrap()).collect();
+            let mut runs: Vec<(bool, usize)> = Vec::new();
+            for frame in samples.chunks(usize::from(self.input.shared.channels)) {
+                let sound = frame[0] != 0.0;
+                assert!(
+                    frame.iter().all(|s| (*s != 0.0) == sound),
+                    "channels stay together"
+                );
+                match runs.last_mut() {
+                    Some((kind, n)) if *kind == sound => *n += 1,
+                    _ => runs.push((sound, 1)),
+                }
+            }
+            runs
+        }
+    }
+
+    const fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
+
+    #[test]
+    fn gaps_become_silence_of_the_same_length() {
+        for channels in [1, 2] {
+            let mut mic = TestMic::new(channels);
+            mic.start();
+            mic.buffer();
+            mic.lose(ms(20));
+            mic.buffer();
+            mic.buffer();
+            mic.lose(ms(500));
+            mic.buffer();
+            let expected = [
+                (true, 480),
+                (false, 960),
+                (true, 960),
+                (false, 24_000),
+                (true, 480),
+            ];
+            mic.stop().unwrap();
+            assert_eq!(mic.file(), expected, "{channels} channels");
+        }
+    }
+
+    #[test]
+    fn without_gaps_nothing_is_added() {
+        for channels in [1, 2] {
+            let mut mic = TestMic::new(channels);
+            mic.start();
+            for _ in 0..50 {
+                mic.buffer();
+                mic.lose(Duration::from_micros(300)); // jitter, not a gap
+            }
+            mic.stop().unwrap();
+            assert_eq!(mic.file(), [(true, 50 * 480)], "{channels} channels");
+            assert_eq!(mic.input.shared.health.losses().0, 0);
+        }
+    }
+
+    #[test]
+    fn a_gap_before_the_first_buffer_of_a_take_is_not_filled() {
+        let mut mic = TestMic::new(1);
+        mic.buffer(); // switched on, not recording yet
+        mic.start();
+        mic.lose(ms(100));
+        mic.buffer();
+        mic.lose(ms(10));
+        mic.buffer();
+        mic.stop().unwrap();
+        assert_eq!(mic.file(), [(true, 480), (false, 480), (true, 480)]);
+        assert_eq!(mic.input.shared.health.losses(), (2, ms(110)), "still counted");
+    }
+
+    #[test]
+    fn gaps_while_not_recording_are_not_filled() {
+        let mut mic = TestMic::new(1);
+        mic.start();
+        mic.buffer();
+        mic.stop().unwrap();
+        assert_eq!(mic.file(), [(true, 480)]);
+        mic.buffer();
+        mic.lose(ms(100));
+        mic.buffer();
+        mic.start(); // a second take starts clean
+        mic.buffer();
+        mic.buffer();
+        mic.stop().unwrap();
+        assert_eq!(mic.file(), [(true, 960)]);
+        assert_eq!(mic.input.shared.health.losses(), (1, ms(100)));
+    }
+
+    #[test]
+    fn rounding_does_not_add_up_over_many_gaps() {
+        let mut mic = TestMic::new(1);
+        mic.start();
+        mic.buffer();
+        // 240.4 frames each: rounded one by one, 1000 gaps would come out
+        // 400 frames (8 ms) short.
+        let gap = Duration::from_nanos(5_008_333);
+        for _ in 0..1000 {
+            mic.lose(gap);
+            mic.buffer();
+        }
+        mic.stop().unwrap();
+        let silence: usize = mic.file().iter().filter(|r| !r.0).map(|r| r.1).sum();
+        assert_eq!(silence, 240_400);
+    }
+
+    #[test]
+    fn silence_is_not_counted_as_received_audio() {
+        let mut mic = TestMic::new(2);
+        mic.start();
+        mic.buffer();
+        mic.lose(ms(980));
+        mic.input.shared.meter.take(); // only what comes after this counts
+        mic.buffer();
+        assert_eq!(mic.input.shared.meter.take(), 0.5);
+        mic.stop().unwrap(); // the silence is written now
+        assert_eq!(mic.file()[1], (false, 47_040));
+        assert_eq!(mic.input.shared.meter.take(), 0.0);
+        mic.clock.advance(Duration::from_secs(1));
+        let h = mic.input.shared.health.snapshot();
+        assert_eq!(h.rate, Some(960.0), "two buffers, without the silence");
+        assert_eq!(h.bits_per_second, Some(960 * 2 * 32));
+        assert_eq!((h.dropouts, h.lost_ms), (1, 980.0));
+    }
+
+    #[test]
+    fn a_gap_too_long_for_a_wav_file_ends_the_track_but_keeps_it() {
+        let mut mic = TestMic::new(1);
+        mic.start();
+        mic.buffer();
+        mic.lose(Duration::from_secs(10 * 3600)); // about 7 GB of silence
+        mic.buffer();
+        mic.buffer();
+        let error = mic.stop().unwrap_err().to_string();
+        assert!(error.contains("4 GB"), "{error}");
+        let reason = mic.input.shared.health.snapshot().reason.unwrap();
+        assert!(reason.contains("4 GB"), "the light says why: {reason}");
+        assert_eq!(mic.file(), [(true, 480)], "what came before the gap is safe");
+    }
+
+    #[test]
+    fn silence_that_fills_a_gap_is_not_a_muted_mic() {
+        let mut mic = TestMic::new(1);
+        mic.start();
+        mic.buffer();
+        mic.lose(Duration::from_secs(15));
+        mic.clock.advance(Duration::from_secs(15));
+        mic.buffer();
+        mic.stop().unwrap(); // 15 s of silence is written now
+        assert_eq!(mic.file()[1], (false, 15 * 48_000));
+        // Once the light has recovered from the drop, nothing is left to warn about.
+        for _ in 0..1100 {
+            mic.clock.advance(ms(10));
+            mic.buffer();
+        }
+        let h = mic.input.shared.health.snapshot();
+        assert_eq!((h.level, h.sound), (HealthLevel::Good, None));
+    }
+
+    #[test]
+    fn reading_the_level_does_not_hide_a_sound_warning() {
+        let clock = Arc::new(ManualClock::new());
+        let s = shared(clock.clone());
+        s.listen(&[1.0; 10]);
+        assert_eq!(s.meter.take(), 1.0); // the app asked first, and reset the meter
+        assert_eq!(s.meter.take(), 0.0);
+        assert_eq!(s.health.snapshot().sound, Some(SoundWarning::TooLoud));
+
+        for _ in 0..=100 {
+            clock.advance(Duration::from_millis(100));
+            s.listen(&[0.0; 10]);
+            s.meter.take();
+        }
+        assert_eq!(s.health.snapshot().sound, Some(SoundWarning::NoSound));
     }
 
     /// Talks to real audio hardware: run with `cargo test -- --ignored`.

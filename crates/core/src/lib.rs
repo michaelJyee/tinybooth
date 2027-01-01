@@ -18,6 +18,7 @@
 //! | [`manifest`]  | The `session.json` written next to the media files.              |
 //! | [`level`]     | Audio level metering helpers (for the VU meters).                |
 //! | [`health`]    | Green/yellow/red: is each input delivering data on time?         |
+//! | [`disk`]      | How much recording time still fits on the disk.                  |
 //! | [`preview`]   | Small JPEG previews of cameras.                                   |
 //! | [`profile`]   | Saved setups: which inputs, their names, the output folder.      |
 //! | [`studio`]    | A thread-safe "recording desk" used by the CLI and the app.      |
@@ -28,6 +29,7 @@
 pub mod backend;
 pub mod clock;
 pub mod device;
+pub mod disk;
 pub mod error;
 pub mod fake;
 pub mod health;
@@ -43,8 +45,9 @@ pub mod studio;
 pub use backend::{Backend, CompositeBackend, Permission, RecordContext, Source, TrackStats, WindowShape};
 pub use clock::{Clock, ManualClock, MonotonicClock, SharedClock};
 pub use device::{DeviceInfo, DeviceKind, FRAME_SIZES, FrameSize, VideoMode};
+pub use disk::{DiskLevel, DiskStatus};
 pub use error::{Error, Result};
-pub use health::{Health, HealthLevel, HealthMeter};
+pub use health::{Health, HealthLevel, HealthMeter, SoundWarning};
 pub use manifest::{SessionManifest, TrackEntry};
 pub use preview::{Preview, PreviewSlot};
 pub use profile::{Profile, ProfileStore};

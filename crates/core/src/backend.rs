@@ -151,6 +151,13 @@ pub trait Backend: Send + Sync {
     fn keep_awake(&self, _display: bool) -> Option<KeepAwake> {
         None
     }
+
+    /// How many bytes are free on the disk that `folder` (which exists) is
+    /// on. `None` if this backend can't tell. May take long, so it's called on
+    /// a thread of its own (see [`crate::disk`]).
+    fn free_space(&self, _folder: &Path) -> Option<u64> {
+        None
+    }
 }
 
 /// One open device. Dropping it closes the device (finishing any file first).
@@ -167,6 +174,12 @@ pub trait Source: Send {
 
     /// Peak audio level since the last call, `0.0..=1.0`. `None` for video.
     fn level(&self) -> Option<f32> {
+        None
+    }
+
+    /// How fast its file grows, for sources where that's always the same
+    /// (uncompressed sound). `None` for video.
+    fn fixed_bits_per_second(&self) -> Option<u64> {
         None
     }
 
@@ -280,6 +293,11 @@ impl Backend for CompositeBackend {
     /// The first backend that can keeps the computer awake for all of them.
     fn keep_awake(&self, display: bool) -> Option<KeepAwake> {
         self.backends.iter().find_map(|b| b.keep_awake(display))
+    }
+
+    /// From the first backend that knows.
+    fn free_space(&self, folder: &Path) -> Option<u64> {
+        self.backends.iter().find_map(|b| b.free_space(folder))
     }
 }
 

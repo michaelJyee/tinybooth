@@ -180,10 +180,17 @@ fn data_url(mime: &str, bytes: &[u8]) -> String {
 pub fn profiles_state(studio: &Studio, store: &ProfileStore) -> CmdResult<ProfilesView> {
     let profile = store.active().map_err(err)?;
     let devices = studio.devices().map_err(err)?;
-    profiles_view(store, profile, &devices)
+    profiles_view(studio, store, profile, &devices)
 }
 
-fn profiles_view(store: &ProfileStore, profile: Profile, devices: &[DeviceInfo]) -> CmdResult<ProfilesView> {
+fn profiles_view(
+    studio: &Studio,
+    store: &ProfileStore,
+    profile: Profile,
+    devices: &[DeviceInfo],
+) -> CmdResult<ProfilesView> {
+    // Every change of profile or folder comes through here.
+    studio.set_folder(&profile.output_root());
     let inputs = profile
         .resolve(devices)
         .into_iter()
@@ -236,7 +243,7 @@ fn edit_profile(
     edit(&mut profile, &devices)?;
     store.save(&profile).map_err(err)?;
     // Not `profiles_state`: that would list the devices again, which is slow.
-    profiles_view(store, profile, &devices)
+    profiles_view(studio, store, profile, &devices)
 }
 
 pub fn switch_profile(studio: &Studio, store: &ProfileStore, name: &str) -> CmdResult<ProfilesView> {
@@ -585,6 +592,26 @@ mod tests {
         let json = serde_json::to_value(&devices[3]).unwrap();
         assert_eq!(json["kind"], "microphone");
         assert_eq!(json["label"], "mic0");
+    }
+
+    #[test]
+    fn the_status_says_what_fits_in_the_profiles_folder() {
+        let studio = Studio::new(Box::new(FakeBackend::demo().with_free_space(1_000_000_000)));
+        let (_dir, store) = store();
+        let out = tempfile::tempdir().unwrap();
+        set_folder(&studio, &store, out.path().to_str().unwrap()).unwrap();
+        set_input(&studio, &store, "fake-cam-0", Some(true), None).unwrap();
+        select(&studio, &store, &["fake-cam-0".into()]).unwrap();
+        for _ in 0..1000 {
+            let json = serde_json::to_value(studio.status()).unwrap();
+            if !json["disk"].is_null() {
+                assert_eq!(json["disk"]["level"], "low");
+                assert_eq!(json["disk"]["text"], "about 10 min left");
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("never said how much fits");
     }
 
     #[test]

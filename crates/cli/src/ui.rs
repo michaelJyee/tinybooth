@@ -6,7 +6,9 @@ use std::path::Path;
 use tinybooth_core::Profile;
 use tinybooth_core::manifest::TrackEntry;
 use tinybooth_core::profile::ResolvedInput;
-use tinybooth_core::{DeviceInfo, DeviceKind, HealthLevel, Permission, SessionReport, TrackStatus};
+use tinybooth_core::{
+    DeviceInfo, DeviceKind, DiskLevel, DiskStatus, HealthLevel, Permission, SessionReport, TrackStatus,
+};
 
 /// Minimal ANSI styling, disabled when output isn't a terminal or `NO_COLOR`
 /// is set (<https://no-color.org>).
@@ -122,16 +124,33 @@ pub fn recording_header(dir: &Path, devices: &[DeviceInfo], until: Option<&str>,
 }
 
 /// The live status line: `● 00:00:12  cam0 ●  mic0 ● ▮▮▮▯▯▯▯▯`, with a
-/// health dot per track and a level meter per microphone.
+/// health dot per track and a level meter per microphone. A microphone that is
+/// silent or too loud says so instead: `mic0 ● no sound`.
 pub fn status_line(elapsed_ms: u64, tracks: &[TrackStatus], style: Style) -> String {
     let mut line = format!("{} {}", style.red("●"), clock(elapsed_ms));
     for t in tracks {
+        if let Some(warning) = t.health.sound {
+            // As wide as the meter it replaces, so the line gets no longer.
+            let warning = style.yellow(&format!("● {}", warning.text()));
+            line.push_str(&format!("  {} {warning}", t.label));
+            continue;
+        }
         line.push_str(&format!("  {} {}", t.label, health_dot(t.health.level, style)));
         if let Some(level) = t.meter {
             line.push_str(&format!(" {}", meter(level, 8)));
         }
     }
     line
+}
+
+/// How much more fits on the disk: `Disk space: about 3 h left`, or a warning
+/// in yellow or red.
+pub fn disk_space(disk: &DiskStatus, style: Style) -> String {
+    match disk.level {
+        DiskLevel::Fine => style.dim(&format!("Disk space: {}", disk.text)),
+        DiskLevel::Low => style.yellow(&format!("⚠ Disk space: {}", disk.text)),
+        DiskLevel::Critical => style.red(&format!("⚠ DISK ALMOST FULL: {}", disk.text)),
+    }
 }
 
 fn track_line(t: &TrackEntry, file_width: usize, style: Style) -> String {
@@ -267,7 +286,7 @@ pub fn permission_line(kind: DeviceKind, permission: Permission, style: Style) -
 mod tests {
     use super::*;
     use std::path::PathBuf;
-    use tinybooth_core::{SessionManifest, TrackEntry};
+    use tinybooth_core::{SessionManifest, SoundWarning, TrackEntry};
 
     fn devices_fixture() -> Vec<DeviceInfo> {
         let mut cam = DeviceInfo::new("c", DeviceKind::Camera, "FaceTime HD Camera").with_detail("1920x1080");
@@ -350,6 +369,48 @@ mod tests {
         );
         let colored = status_line(5_000, &tracks, Style { color: true });
         assert!(colored.contains("\x1b[33m●"), "yellow dot");
+    }
+
+    #[test]
+    fn status_line_says_when_a_mic_is_silent_or_too_loud() {
+        let mic = |label: &str, meter, sound| TrackStatus {
+            id: label.into(),
+            label: label.into(),
+            kind: DeviceKind::Microphone,
+            name: label.into(),
+            meter: Some(meter),
+            health: tinybooth_core::Health {
+                level: HealthLevel::Struggling,
+                sound: Some(sound),
+                ..Default::default()
+            },
+            preview_seq: None,
+            window: None,
+        };
+        let tracks = [
+            mic("mic0", 0.0, SoundWarning::NoSound),
+            mic("mic1", 1.0, SoundWarning::TooLoud),
+        ];
+        assert_eq!(
+            status_line(5_000, &tracks, Style::PLAIN),
+            "● 00:00:05  mic0 ● no sound  mic1 ● too loud"
+        );
+        let colored = status_line(5_000, &tracks, Style { color: true });
+        assert!(colored.contains("mic0 \x1b[33m● no sound\x1b[0m"), "{colored:?}");
+    }
+
+    #[test]
+    fn disk_space_stands_out_when_it_runs_low() {
+        let disk = |level| DiskStatus {
+            level,
+            text: "about 3 min left".into(),
+        };
+        let plain = |level| disk_space(&disk(level), Style::PLAIN);
+        assert_eq!(plain(DiskLevel::Fine), "Disk space: about 3 min left");
+        assert_eq!(plain(DiskLevel::Low), "⚠ Disk space: about 3 min left");
+        assert_eq!(plain(DiskLevel::Critical), "⚠ DISK ALMOST FULL: about 3 min left");
+        let red = disk_space(&disk(DiskLevel::Critical), Style { color: true });
+        assert!(red.starts_with("\x1b[31m"), "{red}");
     }
 
     #[test]

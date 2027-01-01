@@ -25,9 +25,12 @@
 //   #saved                          record ~4 s, then stop (shows the result)
 //   #phone                          an iPhone and an iPad are plugged in
 //   #intro                          play the intro (#intro=1200: stand still at 1.2 s)
+//   #noshortcut                     another app has the shortcut
 //   #remote                         open the "Phone remote" window (a pretend address);
 //                                   #remote=connected: with a phone
+//   #sound=no_sound                 the built-in microphone is silent (or #sound=too_loud)
 //   #dark                           switch to dark mode
+//   #disk=low, #disk=critical       little recording time left on the disk
 //   #failed                         with #saved: one track failed
 //   #error                          make start fail with a permission error
 //
@@ -151,6 +154,10 @@
   const taken = (name) => Object.keys(profiles).some((n) => n.toLowerCase() === name.toLowerCase());
   const tidy = () => {}; // Inputs stay in the profile until removed.
 
+  window.mockDisk = { // the tests change it
+    low: { level: "low", text: "about 25 min left" },
+    critical: { level: "critical", text: "about 3 min left" },
+  }[opts.get("disk")] || { level: "fine", text: "about 9 h left" };
   let session = null;
   const speed = Number(opts.get("fast")) || 1;
   const elapsed = () => (Date.now() - session.started) * speed;
@@ -163,6 +170,8 @@
 
   // A level that comes and goes like someone talking.
   function speech(d) {
+    const sound = d.id === "fake-mic-0" && opts.get("sound");
+    if (sound) return sound === "too_loud" ? 1 : 0;
     const t = Date.now() / 1000 + Number(d.label.slice(3)) * 4;
     const talking = Math.max(0, Math.sin(t * 0.9) + 0.5 * Math.sin(t * 0.37));
     return Math.min(1, talking * (0.5 + Math.random() * 0.3) + Math.random() * 0.08);
@@ -174,19 +183,21 @@
     const hiccup = recording && !opts.has("hero") && d.id === "fake-cam-1" && (Date.now() / 1000) % 12 < 2;
     const level = d.id === "fake-cam-2" ? "struggling" : d.id === "fake-mic-2" ? "dropping"
       : hiccup ? "dropping" : "good";
+    const sound = d.id === "fake-mic-0" ? opts.get("sound") : null;
     const expected = d.kind === "camera" ? 30 : d.kind === "microphone" ? 48000 : null;
     let bits = d.kind === "microphone" ? 1536000
       : recording ? (d.kind === "camera" ? 7.5e6 : 11e6) + Math.random() * 1e6 : null;
     if (hiccup) bits *= 0.35;
     return {
-      level,
+      level: sound ? "struggling" : level,
+      sound,
       rate: expected && (level === "struggling" ? expected * 0.7 : expected),
       expected_rate: expected,
       max_rate: d.kind === "screen" ? 30 : null,
       bits_per_second: bits,
       dropouts: level === "dropping" ? 3 : 0,
       lost_ms: level === "dropping" ? 99 : 0,
-      reason: level === "struggling" ? "running slow (21 of 30/s)" : level === "dropping" ? "data lost" : null,
+      reason: sound ? sound.replace("_", " ") : level === "struggling" ? "running slow (21 of 30/s)" : level === "dropping" ? "data lost" : null,
     };
   }
 
@@ -248,6 +259,7 @@
   const commands = {
     set_remote: ({ on }) => { remoteOn = on; return remoteView(); },
     remote_state: remoteView,
+    shortcut: () => ({ label: "⌃⌥⌘R", available: !opts.has("noshortcut") }),
     list_devices: () => devices.filter((d) => !d.phone || window.mockPhones),
     select_devices: async ({ ids }) => {
       await new Promise((r) => setTimeout(r, Number(opts.get("slow")) || 300)); // cameras take a moment to open
@@ -388,6 +400,7 @@
       busy: false,
       dir: session ? `${profiles[active].folder}/recording_1` : null,
       elapsed_ms: session ? elapsed() : 0,
+      disk: armed.length ? window.mockDisk : null,
       tracks: devices.filter((d) => armed.includes(d.id)).map((d) => {
         if (d.kind !== "microphone" && previews) seq[d.id] = (seq[d.id] || 0) + 1;
         return {

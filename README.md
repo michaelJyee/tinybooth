@@ -46,7 +46,8 @@ and uninstalling, or download the zip from
 
 1. Click **Add Camera**, **Add Microphone** or **Add Screen** and pick your
    inputs. macOS asks for permission the first time.
-2. Press the red button (or the space bar) to record.
+2. Press the red button (or the space bar) to record. In another app? Press
+   **⌃⌥⌘R** (Control+Option+Command+R), or use Tinybooth's icon in the menu bar.
 3. Press it again to stop. Your files are ready:
 
 ```
@@ -119,8 +120,11 @@ connect.
   1080p, vertical or square. Tinybooth resizes the window for you.
 - **Profiles** remember your inputs, their names and where recordings go.
 - **A health light for every input** shows trouble while you can still fix it.
+- **Shows how much recording time is left** on your disk, and warns before it's full.
 - **Your phone as a [remote](#use-your-phone-as-a-remote).** Scan a code to
   start and stop over Wi-Fi, no app needed.
+- **Start and stop from any app** with ⌃⌥⌘R, and see the recording time in
+  the menu bar.
 - **Easy to sync.** Every track is timed against one shared clock.
 - **Light on your Mac.** Video is encoded in hardware.
 - **Crash-tolerant.** A crash or power cut loses seconds, not the session.

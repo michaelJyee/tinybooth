@@ -135,6 +135,24 @@ resolution, and its sound if you tick the box. Good to know:
   while recording hasn't been tested.
 - Not listed? Unlock the phone, plug it in again, and give it ten seconds.
 
+### From any app
+
+Recording a tutorial? You don't have to switch to Tinybooth to start and stop:
+
+- Press **⌃⌥⌘R** (Control+Option+Command+R) in any app. Press it again to stop.
+- Or click Tinybooth's icon in the menu bar. It turns red and shows the
+  recording time while you record, and its menu has **Start Recording** (or
+  **Stop Recording**), **Open Tinybooth** and **Quit Tinybooth**.
+
+Tinybooth has to be open, but its window can be behind others or minimized. It
+stays there unless something goes wrong, such as an input that isn't connected:
+then it comes to the front to tell you. Closing the window quits Tinybooth, as
+always, and a running recording is finished first.
+
+The shortcut needs no extra permission. If another app already has it, the
+menu says so, and everything else works as usual. On a crowded menu bar, macOS
+may hide the icon; the shortcut still works.
+
 ### Phone remote
 
 Start and stop from across the room with your phone. There's no app to install.
@@ -186,7 +204,8 @@ Changes are saved automatically. If an input in the profile isn't plugged
 in, it's shown as *Not connected*. Recording waits until you plug it in or
 switch it off, so a camera can't go missing from a recording unnoticed.
 Plugging a camera into a different USB port is fine: Tinybooth finds it by
-name. **Remove** takes an unplugged input out of the profile.
+name. To take an unplugged input out of the profile, hover over it and click
+**×**, as with any other input.
 
 Profiles are small JSON files in
 `~/Library/Application Support/Tinybooth/profiles/`, shared with the
@@ -204,7 +223,16 @@ time are in each recording's `session.json`.
 |-------|-------|------------|
 | 🟢 green | Everything the device sends is arriving on time. | Nothing. |
 | 🟡 yellow | Struggling: fewer frames than expected (often a camera lowering its frame rate in dim light), the disk falling behind, or a drop in the last 10 seconds. | Add light, use a faster disk, or move the camera to another USB port. |
+| 🟡 yellow, **No sound** | A microphone has heard nothing at all for 10 seconds. | Check its mute switch, its cable, and the input volume in System Settings → Sound. |
+| 🟡 yellow, **Too loud** | A microphone is so loud that the sound is cut off and distorted. | Turn its gain down or move it away. |
 | 🔴 red | Data was lost in the last 3 seconds, the device stopped sending, or it reported an error. | Check the cable and USB hub; see [hardware tips](#hardware-tips-for-multi-camera-setups). |
+
+**No sound** doesn't mind a pause or a quiet room: even those make a faint hiss,
+and the warning waits for (almost) nothing at all. It goes away as soon as the
+microphone hears something. Some headsets and noise-removal apps send complete
+silence whenever nobody talks, so they can show it during a long pause.
+**Too loud** stays for 5 seconds, so you notice it. Neither means that data was
+lost: they aren't counted as dropouts.
 
 The text next to the light shows what's being captured, for example
 `30 fps · 8.1 Mb/s` for a recording camera or `48.0 kHz · 1.5 Mb/s` for a
@@ -212,6 +240,29 @@ microphone. A screen shows `up to 30 fps`: macOS only sends a new frame when
 something on the screen changes, so a still slide records far fewer, and
 nothing is lost. Every dropout during a recording is also counted in the result
 window and in `session.json` (`dropouts`, `lost_ms`).
+
+If a microphone loses data while recording, Tinybooth puts silence of the same
+length in its file. You'll hear a short hole, but everything after it stays in
+sync with the other tracks.
+
+### Time left on the disk
+
+Next to the record button, Tinybooth says roughly how much recording fits on
+the disk you save to, such as **About 3 h left**, for the inputs that are
+switched on.
+
+- **Before recording** it's a cautious guess from each input's resolution and
+  frame rate. Once you record, it moves within a minute or two to what your
+  inputs really use, which is often less: the time may well go up at first.
+- **Under 30 minutes** you get a yellow warning, and **under 5 minutes** a red
+  one. The phone remote and the command line warn you too.
+- **Tinybooth never stops a recording for this.** Stop it yourself before the
+  disk is full, or make room: the time left catches up within seconds.
+- It only refuses to start if the disk is full (less than 20 MB free).
+- Free space is counted as in Finder, including what macOS clears out by itself
+  when the room is needed.
+- Nothing is shown if the free space isn't known, for example because the drive
+  isn't plugged in.
 
 ### The track sheet
 
@@ -221,7 +272,8 @@ to the right as you record:
 - **Cameras and screens** show snapshots of what was recorded. The picture at
   the red line is live.
 - **Microphones** show how loud the sound was. A flat track means silence:
-  check that the microphone isn't muted.
+  check that the microphone isn't muted. If the sound is silent or too loud,
+  the text under the microphone's name says so, but the track gets no mark.
 - **A yellow mark** shows where data was lost or the device started
   struggling. It stays after the light goes back to green, so you can see a
   hiccup you missed.
@@ -287,7 +339,8 @@ tinybooth doctor
 ```
 
 While recording you see a timer, a health dot for each source and a level
-meter for each microphone. Press
+meter for each microphone (or `no sound` or `too loud` in its place), and a
+warning when the disk is filling up. Press
 **Ctrl+C** to stop. Tinybooth then finishes every file and prints a summary:
 
 ```
@@ -340,7 +393,8 @@ to line up visually in any editor.
   on if you record a screen or application. Closing the lid, choosing Sleep or
   running out of battery still stops it, so plug it in and leave it open.
 - **Disk space.** Plan for roughly 2–5 GB per camera per hour, and about
-  700 MB per microphone per hour.
+  700 MB per microphone per hour. Tinybooth tells you how much time is
+  [left on the disk](#time-left-on-the-disk).
 
 ## Permissions (macOS)
 

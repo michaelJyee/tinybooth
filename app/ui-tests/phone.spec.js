@@ -208,6 +208,35 @@ test("warns about an input that has a problem", async ({ page, mac }) => {
   await expect(page.locator("#warn")).toHaveText("");
 });
 
+test("warns about a microphone that is silent or too loud", async ({ page, mac }) => {
+  mac.recording();
+  Object.assign(mac.status.inputs[1], { health: "struggling", problem: "no sound" });
+  await mac.open();
+  await expect(page.locator("#warn")).toHaveText("Host mic: no sound");
+  await expect(page.locator("#inputs .is-bad .note")).toHaveText("No sound");
+  mac.status.inputs[1].problem = "too loud";
+  await expect(page.locator("#warn")).toHaveText("Host mic: too loud");
+});
+
+test("warns when the Mac's disk fills up", async ({ page, mac }) => {
+  await mac.open();
+  const warn = page.locator("#warn");
+  await expect(title(page)).toHaveText("Ready");
+  await expect(warn).toHaveText("");
+  mac.status.disk = { level: "low", text: "about 25 min left" };
+  await expect(warn).toHaveText("Low disk space on your Mac: about 25 min left");
+
+  // Lost sound matters more than a disk that lasts a while...
+  mac.recording();
+  Object.assign(mac.status.inputs[1], { health: "dropping", problem: "data lost" });
+  await expect(warn).toHaveText("Host mic is dropping audio");
+  // ...but not more than one that's nearly full.
+  mac.status.disk = { level: "critical", text: "about 4 min left" };
+  await expect(warn).toHaveText("Your Mac’s disk is almost full: about 4 min left");
+  mac.status.disk = null;
+  await expect(warn).toHaveText("Host mic is dropping audio");
+});
+
 test("says so when a tap didn't get through", async ({ page, mac }) => {
   mac.answer = 500;
   await mac.open();
@@ -237,6 +266,7 @@ for (const [name, size] of Object.entries(SIZES)) {
     mac.recording();
     mac.status.inputs = Array.from({ length: 14 }, (_, i) => ({ ...STATUS.inputs[0], name: `Camera ${i + 1}` }));
     Object.assign(mac.status.inputs[12], { health: "dropping", problem: "data lost" });
+    mac.status.disk = { level: "critical", text: "less than 1 min left" }; // the longest warning
     await mac.open();
     await expect(title(page)).toHaveText("Recording");
 

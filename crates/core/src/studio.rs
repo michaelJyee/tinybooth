@@ -12,16 +12,21 @@
 //!   no gap or flicker when recording begins.
 //! * [`Studio::stop`] finishes the files; the devices stay open for the next
 //!   take.
+//!
+//! It also keeps an eye on how much recording time still fits on the disk
+//! (see [`crate::disk`]).
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, MutexGuard, TryLockError};
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
+use std::time::Duration;
 
 use serde::Serialize;
 
 use crate::backend::{Backend, KeepAwake, Permission, RecordContext, Source, WindowShape};
 use crate::clock::{MonotonicClock, SharedClock};
 use crate::device::{DeviceInfo, DeviceKind, assign_indices};
+use crate::disk::{self, DiskStatus, DiskWatch, SteadyRate};
 use crate::error::{Error, Result};
 use crate::health::Health;
 use crate::level::meter_fraction;
@@ -29,6 +34,9 @@ use crate::preview::Preview;
 use crate::profile::home_dir;
 use crate::selection::{self, Selector};
 use crate::session::{self, ActiveSession, Opened, SessionReport};
+
+/// How long starting a recording waits to hear whether the disk is full.
+const DISK_PATIENCE: Duration = Duration::from_secs(2);
 
 /// Snapshot of what's happening, for status displays.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -38,6 +46,9 @@ pub struct Status {
     pub dir: Option<PathBuf>,
     /// One entry per switched-on device.
     pub tracks: Vec<TrackStatus>,
+    /// How much recording time fits on the disk, with the devices that are
+    /// switched on. `None` if there are none, or it can't be found out.
+    pub disk: Option<DiskStatus>,
     /// True if the studio was busy (opening devices) and couldn't answer;
     /// the other fields are empty then. Just ask again.
     pub busy: bool,
@@ -79,14 +90,17 @@ struct State {
     /// Open devices not currently recording.
     armed: Vec<Opened>,
     session: Option<ActiveSession>,
+    /// How fast each track of the session fills the disk.
+    rates: Vec<SteadyRate>,
     /// Held while recording, so the computer doesn't go to sleep.
     awake: Option<KeepAwake>,
 }
 
 /// See the [module docs](self).
 pub struct Studio {
-    backend: Box<dyn Backend>,
+    backend: Arc<dyn Backend>,
     clock: SharedClock,
+    disk: DiskWatch,
     previews: AtomicBool,
     /// From the moment a recording is asked for until its files are finished.
     /// Kept beside `state` so that asking never waits for devices to open.
@@ -101,9 +115,16 @@ impl Studio {
 
     /// Use a specific clock (tests use a [`crate::ManualClock`]).
     pub fn with_clock(backend: Box<dyn Backend>, clock: SharedClock) -> Self {
+        // Shared with the thread that asks for the free space.
+        let backend: Arc<dyn Backend> = Arc::from(backend);
+        let disk = {
+            let backend = backend.clone();
+            DiskWatch::new(Arc::new(move |f: &Path| backend.free_space(f)), clock.clone())
+        };
         Studio {
             backend,
             clock,
+            disk,
             previews: AtomicBool::new(false),
             recording: AtomicBool::new(false),
             state: Mutex::new(State::default()),
@@ -135,6 +156,14 @@ impl Studio {
 
     fn context(&self) -> RecordContext {
         RecordContext::new(self.clock.clone()).with_previews(self.previews.load(Ordering::Relaxed))
+    }
+
+    /// Say where the next recording goes, so that [`Studio::status`] can tell
+    /// how much fits there. Does nothing while recording.
+    pub fn set_folder(&self, folder: &Path) {
+        if !self.is_recording() {
+            self.disk.watch(folder);
+        }
     }
 
     /// Connected devices, grouped by kind and numbered.
@@ -270,6 +299,13 @@ impl Studio {
         profile: Option<String>,
     ) -> Result<PathBuf> {
         self.ensure_permissions(devices)?;
+        // Little room is only worth a warning (see `status`).
+        self.disk.watch(root);
+        if self.disk.is_full(DISK_PATIENCE) {
+            return Err(Error::DiskFull {
+                folder: root.to_path_buf(),
+            });
+        }
         if let Some(problem) = self.arm(state, devices).into_iter().next() {
             return Err(problem);
         }
@@ -284,6 +320,12 @@ impl Studio {
             Ok(mut session) => {
                 session.set_profile(profile);
                 let dir = session.dir().to_path_buf();
+                let now = self.clock.now();
+                state.rates = session
+                    .tracks()
+                    .iter()
+                    .map(|t| SteadyRate::new(disk::estimate(&t.device, t.source()), now))
+                    .collect();
                 state.session = Some(session);
                 state.awake = awake;
                 Ok(dir)
@@ -309,6 +351,15 @@ impl Studio {
     /// Never waits, even while devices are being opened.
     pub fn is_recording(&self) -> bool {
         self.recording.load(Ordering::Relaxed)
+    }
+
+    /// How long the running session has been recording. Never waits: `None` if
+    /// nothing is recording, or if the studio is too busy to say.
+    ///
+    /// Unlike [`Studio::status`], looking at this doesn't reset the level
+    /// meters, so it's safe to ask alongside whoever draws those.
+    pub fn elapsed(&self) -> Option<Duration> {
+        self.try_lock()?.session.as_ref().map(|s| s.elapsed())
     }
 
     /// The folder being recorded into, if recording.
@@ -368,33 +419,63 @@ impl Studio {
     /// Never waits: if the studio is busy opening devices, it returns a
     /// [`Status`] with `busy: true` straight away.
     pub fn status(&self) -> Status {
-        let Some(state) = self.try_lock() else {
+        let Some(mut state) = self.try_lock() else {
             return Status {
                 busy: true,
                 ..Status::default()
             };
         };
-        match state.session.as_ref() {
+        // Borrow the fields one by one: `rates` changes while `session` is read.
+        let State {
+            armed,
+            session,
+            rates,
+            ..
+        } = &mut *state;
+        match session {
             None => Status {
-                tracks: state
-                    .armed
+                disk: self.disk_status(armed.iter().map(|(d, s)| disk::estimate(d, s.as_ref()))),
+                tracks: armed
                     .iter()
                     .map(|(d, s)| TrackStatus::of(d, s.as_ref()))
                     .collect(),
                 ..Status::default()
             },
-            Some(session) => Status {
-                recording: true,
-                elapsed_ms: session.elapsed().as_millis() as u64,
-                dir: Some(session.dir().to_path_buf()),
-                tracks: session
+            Some(session) => {
+                let tracks: Vec<TrackStatus> = session
                     .tracks()
                     .iter()
                     .map(|t| TrackStatus::of(&t.device, t.source()))
-                    .collect(),
-                busy: false,
-            },
+                    .collect();
+                let now = self.clock.now();
+                let measured = session
+                    .tracks()
+                    .iter()
+                    .zip(&tracks)
+                    .zip(rates)
+                    .map(|((t, s), rate)| {
+                        let fixed = t.source().fixed_bits_per_second();
+                        rate.update(fixed.or(s.health.bits_per_second), now)
+                    });
+                Status {
+                    recording: true,
+                    elapsed_ms: session.elapsed().as_millis() as u64,
+                    dir: Some(session.dir().to_path_buf()),
+                    disk: self.disk_status(measured),
+                    tracks,
+                    busy: false,
+                }
+            }
         }
+    }
+
+    /// What fits on the disk at these data rates, one per device (bits/s).
+    fn disk_status(&self, rates: impl Iterator<Item = f64>) -> Option<DiskStatus> {
+        let total: f64 = rates.sum();
+        if total <= 0.0 {
+            return None; // nothing switched on
+        }
+        Some(DiskStatus::new(self.disk.free()?, total))
     }
 }
 
@@ -473,13 +554,11 @@ fn needs_permission(device: &DeviceInfo) -> Vec<DeviceKind> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-    use std::time::Duration;
-
     use super::*;
     use crate::clock::ManualClock;
+    use crate::disk::DiskLevel;
     use crate::fake::FakeBackend;
-    use crate::health::HealthLevel;
+    use crate::health::{HealthLevel, SoundWarning};
 
     fn studio() -> Studio {
         Studio::new(Box::new(FakeBackend::demo()))
@@ -522,6 +601,7 @@ mod tests {
         let status = studio.status();
         assert!(status.recording);
         assert_eq!(status.elapsed_ms, 1234);
+        assert_eq!(studio.elapsed(), Some(Duration::from_millis(1234)));
         assert_eq!(status.dir.as_deref(), Some(dir.as_path()));
         assert_eq!(status.tracks.len(), 6);
         let cams = status.tracks.iter().filter(|t| t.kind == DeviceKind::Camera);
@@ -839,11 +919,136 @@ mod tests {
     }
 
     #[test]
+    fn a_sound_warning_is_not_counted_as_lost_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let studio = Studio::new(Box::new(
+            FakeBackend::demo().with_sound("fake-mic-0", SoundWarning::NoSound),
+        ));
+        studio.select(&ids(&studio, &["mic0"])).unwrap();
+        let health = studio.status().tracks[0].health.clone();
+        assert_eq!(health.level, HealthLevel::Struggling);
+        // The names the app's window looks for.
+        let json = serde_json::to_value(&health).unwrap();
+        assert_eq!(
+            (&json["sound"], &json["reason"]),
+            (&"no_sound".into(), &"no sound".into())
+        );
+        studio.start(&ids(&studio, &["mic0"]), dir.path()).unwrap();
+        let track = &studio.stop().unwrap().manifest.tracks[0];
+        assert_eq!((track.dropouts, track.lost_ms), (0, 0.0));
+    }
+
+    #[test]
     fn status_never_waits_for_a_busy_studio() {
         let studio = studio();
         let _held = studio.state.lock().unwrap();
         assert!(studio.status().busy);
+        assert_eq!(studio.elapsed(), None);
         assert!(!studio.is_recording(), "doesn't wait either");
+    }
+
+    /// The studio's disk status, once the background thread has answered.
+    fn disk_of(studio: &Studio) -> DiskStatus {
+        for _ in 0..1000 {
+            if let Some(disk) = studio.status().disk {
+                return disk;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("never said how much fits");
+    }
+
+    #[test]
+    fn tells_how_much_recording_fits_on_the_disk() {
+        let clock = Arc::new(ManualClock::new());
+        // About an hour of one camera, by the estimate.
+        let backend = FakeBackend::demo().with_free_space(6_000_000_000);
+        let studio = Studio::with_clock(Box::new(backend), clock.clone());
+        let root = tempfile::tempdir().unwrap();
+        // The folder needn't exist yet.
+        studio.set_folder(&root.path().join("new/folder"));
+        assert_eq!(studio.status().disk, None, "nothing switched on");
+
+        studio.select(&ids(&studio, &["cam0"])).unwrap();
+        assert_eq!(disk_of(&studio).text, "about 1 h left");
+        assert_eq!(disk_of(&studio).level, DiskLevel::Fine);
+        studio.select(&ids(&studio, &["cam0", "cam1", "cam2"])).unwrap();
+        assert_eq!(disk_of(&studio).text, "about 20 min left");
+        assert_eq!(disk_of(&studio).level, DiskLevel::Low);
+
+        // It starts from the estimate, and ends up at the pretend camera's
+        // measured 8 Mb/s.
+        let cam0 = ids(&studio, &["cam0"]);
+        studio.start(&cam0, root.path()).unwrap();
+        assert_eq!(disk_of(&studio).text, "about 1 h left");
+        for _ in 0..600 {
+            clock.advance(Duration::from_secs(1));
+            studio.status();
+        }
+        assert_eq!(disk_of(&studio).text, "about 1.5 h left");
+        studio.stop().unwrap();
+    }
+
+    #[test]
+    fn little_room_warns_but_still_records() {
+        let backend = FakeBackend::demo().with_free_space(disk::NO_ROOM);
+        let studio = Studio::new(Box::new(backend));
+        let root = tempfile::tempdir().unwrap();
+        studio.start(&ids(&studio, &["mic0"]), root.path()).unwrap();
+        let disk = disk_of(&studio);
+        assert_eq!(disk.level, DiskLevel::Critical);
+        assert_eq!(disk.text, "less than 1 min left");
+        studio.stop().unwrap();
+    }
+
+    #[test]
+    fn a_full_disk_is_refused_before_anything_is_created() {
+        let backend = FakeBackend::demo().with_free_space(1000);
+        let log = backend.log();
+        let studio = Studio::new(Box::new(backend));
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("Podcast");
+        let err = studio.start(&ids(&studio, &["mic0"]), &folder).unwrap_err();
+        assert!(matches!(err, Error::DiskFull { .. }));
+        assert!(err.to_string().contains("disk is full"), "{err}");
+        assert!(!folder.exists());
+        assert_eq!(log.count("open"), 0);
+        assert!(!studio.is_recording());
+    }
+
+    #[test]
+    fn records_when_the_free_space_is_unknown() {
+        let studio = studio();
+        let root = tempfile::tempdir().unwrap();
+        studio.start(&ids(&studio, &["mic0"]), root.path()).unwrap();
+        assert_eq!(studio.status().disk, None);
+        studio.stop().unwrap();
+    }
+
+    #[test]
+    fn a_disk_that_hangs_delays_neither_status_nor_stop() {
+        let mut studio = studio();
+        // Answers only once `wake` is dropped, at the end of the test.
+        let (wake, asleep) = std::sync::mpsc::channel::<()>();
+        let asleep = Mutex::new(asleep);
+        let ask = move |_: &Path| {
+            let _ = asleep.lock().unwrap().recv();
+            None
+        };
+        studio.disk = DiskWatch::new(Arc::new(ask), studio.clock.clone());
+        let root = tempfile::tempdir().unwrap();
+        let mic0 = ids(&studio, &["mic0"]);
+        studio.set_folder(root.path());
+        studio.select(&mic0).unwrap();
+        studio.start(&mic0, root.path()).unwrap(); // gives up waiting
+        let began = std::time::Instant::now();
+        for _ in 0..100 {
+            let status = studio.status();
+            assert!(status.recording && status.disk.is_none());
+        }
+        studio.stop().unwrap();
+        assert!(began.elapsed() < Duration::from_secs(1));
+        drop(wake);
     }
 
     #[test]
