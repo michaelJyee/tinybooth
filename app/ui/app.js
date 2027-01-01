@@ -82,6 +82,19 @@ const KIND_ICONS = {
   screen: `<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="9" rx="1.5"/><path d="M5.5 14.5h5M8 11.5v3"/></svg>`,
 };
 
+// A phone settles onto a cable, and its screen shows up on the Mac. Moves in
+// style.css (".plug-in"); standing still, it shows the phone plugged in.
+const PLUG_IN_ART = `<svg viewBox="0 0 200 92" aria-hidden="true">
+  <rect class="body" x="17" y="17" width="72" height="51" rx="5"/>
+  <rect class="body" x="6" y="70" width="94" height="7" rx="3.5"/>
+  <g class="mirror"><rect x="44" y="25" width="18" height="35" rx="4"/><path d="M50.5 29h5"/></g>
+  <path class="cable" d="M162 78v1q0 9-9 9h-24c-16 0-13-14.5-29-14.5"/>
+  <path class="light" pathLength="100" d="M162 78v1q0 9-9 9h-24c-16 0-13-14.5-29-14.5"/>
+  <rect class="plug" x="158" y="61" width="8" height="8" rx="1.5"/>
+  <rect class="plug" x="156" y="68" width="12" height="11" rx="3"/>
+  <g class="phone"><rect class="body" x="146" y="10" width="32" height="57" rx="7"/>
+    <rect class="lit" x="149" y="13" width="26" height="51" rx="4.5"/><path d="M158.5 17.5h7"/></g>
+</svg>`;
 const PHONE_ICON = `<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="1.5" width="8" height="13" rx="2"/><path d="M7 12.5h2"/></svg>`;
 
 // ---------------------------------------------------------------- storage --
@@ -1231,13 +1244,14 @@ const sheet = {
   thumbs: {},
   // app id -> data URL of its icon (null: none). Kept between openings.
   icons: {},
+  openedAt: 0,
   lastFocus: null,
 };
 
 function openScreenSheet() {
   if (state.recording || state.busy) return;
   closeAddMenu();
-  Object.assign(sheet, { query: "", picked: [], windowOf: {}, thumbs: {}, lastFocus: document.activeElement });
+  Object.assign(sheet, { query: "", picked: [], windowOf: {}, thumbs: {}, openedAt: performance.now(), lastFocus: document.activeElement });
   $("sheet-search").value = "";
   $("screen-sheet").hidden = false;
   renderSheet();
@@ -1318,6 +1332,20 @@ function sheetCard(d) {
     </div>`;
 }
 
+/// How to get a phone in the list. It shows up by itself once plugged in (see
+/// refreshSheetPhones). The list is drawn anew with every click, so the
+/// drawing is told how far along it was.
+function plugInCard() {
+  const since = Math.round(performance.now() - sheet.openedAt);
+  return `<div class="plug-in" style="--since: -${since}ms">
+      ${PLUG_IN_ART}
+      <div>
+        <strong>Plug in your iPhone or iPad</strong>
+        <p>Connect it to this Mac with a USB-C or Lightning cable, unlock it and tap <b>Trust</b>. It shows up here by itself.</p>
+      </div>
+    </div>`;
+}
+
 function renderSheet() {
   const [displays, phones, apps] = sheetCards();
   const searching = sheet.query.trim() !== "";
@@ -1334,9 +1362,9 @@ function renderSheet() {
     body.innerHTML = `<div class="sheet-note"><strong>No matches</strong><span>An app has to be open to show up here.</span></div>`;
   } else {
     body.innerHTML = (displays.length || !searching ? section("Displays", displays, "No displays found.") : "")
-      + (phones.length ? section("iPhone and iPad", phones) : "")
-      + (apps.length || !searching ? section("Applications", apps, noApps) : "")
-      + (phones.length || searching ? "" : section("iPhone and iPad", [], "Plug one in with a cable, unlock it and tap Trust."));
+      + (phones.length ? section("iPhone and iPad", phones)
+        : searching ? "" : `<section><h3>iPhone and iPad</h3>${plugInCard()}</section>`)
+      + (apps.length || !searching ? section("Applications", apps, noApps) : "");
   }
   body.scrollTop = scroll;
   const n = sheet.picked.length;

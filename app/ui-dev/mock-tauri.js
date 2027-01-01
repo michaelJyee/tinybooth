@@ -58,10 +58,9 @@
     ["app:us.zoom.xos", "screen", 10, "zoom.us", "2 windows", "zoom.us"],
     ["win:us.zoom.xos:41", "screen", 11, "zoom.us \u2014 Meeting", "1600×1000", "zoom.us", "Meeting"],
     ["win:us.zoom.xos:42", "screen", 12, "zoom.us \u2014 Chat", "420×700", "zoom.us", "Chat"],
-    ...(opts.has("phone") ? [
-      ["phone:fake", "screen", 13, "My iPhone", "Plugged in"],
-      ["phone:fake-pad", "screen", 14, "My iPad", "Plugged in"],
-    ] : []),
+    // Listed once plugged in.
+    ["phone:fake", "screen", 13, "My iPhone", "Plugged in"],
+    ["phone:fake-pad", "screen", 14, "My iPad", "Plugged in"],
   ].map(([id, kind, index, name, detail, app = null, window = null]) => ({
     id, kind, name, detail, app, window,
     phone: id.startsWith("phone:"),
@@ -229,6 +228,7 @@
   ];
   let remoteOn = false;
   window.mockResizeAsks = []; // for the tests
+  window.mockPhones = opts.has("phone"); // the tests plug them in later
   let resizeAllowed = !opts.has("noresize");
   const mayResize = () => (resizeAllowed ? "granted" : "denied");
   // How the window of an application fits the size chosen for it.
@@ -248,7 +248,7 @@
   const commands = {
     set_remote: ({ on }) => { remoteOn = on; return remoteView(); },
     remote_state: remoteView,
-    list_devices: () => devices,
+    list_devices: () => devices.filter((d) => !d.phone || window.mockPhones),
     select_devices: async ({ ids }) => {
       await new Promise((r) => setTimeout(r, Number(opts.get("slow")) || 300)); // cameras take a moment to open
       armed = ids;

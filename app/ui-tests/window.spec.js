@@ -241,3 +241,38 @@ test("the phone remote's sheet closes, and the remote can be turned off", async 
   await expect(page.locator("#remote")).toBeHidden();
   expect((await invoke(page, "remote_state")).on).toBe(false);
 });
+
+test("shows how to plug in a phone, until one is", async ({ page }) => {
+  await open(page);
+  await page.locator("[data-action=add][data-kind=screen]").click();
+  const help = page.locator(".plug-in");
+  await expect(help).toContainText("Plug in your iPhone or iPad");
+  await expect(page.locator("#sheet-body h3")).toHaveText(["Displays", "iPhone and iPad", "Applications"]);
+
+  // Picking something draws the list anew; the drawing carries on.
+  const progress = () => page.locator(".plug-in .phone").evaluate((e) => e.getAnimations()[0].currentTime
+    - e.getAnimations()[0].effect.getTiming().delay);
+  await expect.poll(progress).toBeGreaterThan(300);
+  const before = await progress();
+  await page.locator('[data-pick="fake-screen-0"]').click();
+  await expect(page.locator("#sheet-picked")).toHaveText("1 selected");
+  expect(await progress()).toBeGreaterThanOrEqual(before);
+
+  await page.locator("#sheet-search").fill("display");
+  await expect(help).toHaveCount(0);
+  await page.locator("#sheet-search").fill("");
+  await expect(help).toBeVisible();
+
+  await page.evaluate(() => { window.mockPhones = true; window.dispatchEvent(new Event("focus")); });
+  await expect(page.locator('[data-pick="phone:fake"]')).toBeVisible();
+  await expect(help).toHaveCount(0);
+  await expect(page.locator("#sheet-picked")).toHaveText("1 selected"); // still
+});
+
+test("the plug-in drawing stands still with reduced motion", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await open(page);
+  await page.locator("[data-action=add][data-kind=screen]").click();
+  await expect(page.locator(".plug-in")).toBeVisible();
+  expect(await page.evaluate(() => document.querySelector(".plug-in").getAnimations({ subtree: true }).length)).toBe(0);
+});

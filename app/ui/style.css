@@ -959,6 +959,46 @@ body.busy .record-glyph { opacity: 0.6; }
 .sheet-note strong { display: block; font-size: 14px; font-weight: 500; }
 .sheet-note span { display: block; margin-top: 2px; font-size: 12px; color: var(--muted); }
 .sheet-hint { margin: 0; font-size: 12px; color: var(--muted); }
+/* No phone plugged in: how to, with a drawing (PLUG_IN_ART in app.js). */
+.plug-in {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding: 14px 20px;
+  border: 1.5px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+}
+.plug-in strong { display: block; font-size: 13px; line-height: 18px; font-weight: 500; }
+.plug-in p { margin: 2px 0 0; max-width: 340px; font-size: 12px; line-height: 17px; color: var(--muted); }
+.plug-in p b { font-weight: 600; }
+.plug-in svg { flex: none; width: 172px; fill: none; stroke: var(--muted); stroke-width: 1.6; stroke-linecap: round; }
+.plug-in .body { fill: var(--surface); }
+.plug-in .plug { fill: var(--muted); stroke: none; }
+.plug-in .lit, .plug-in .mirror rect { fill: var(--select); fill-opacity: 0.2; stroke: none; }
+.plug-in .mirror rect { stroke: var(--select); }
+.plug-in .mirror path { stroke: var(--select); }
+.plug-in .light { stroke: var(--select); stroke-width: 2.4; stroke-dasharray: 16 200; stroke-dashoffset: 16; opacity: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .plug-in .phone, .plug-in .light, .plug-in .mirror { animation: 5.5s ease-in-out var(--since, 0s) infinite; }
+  .plug-in .phone { animation-name: plug-phone; }
+  .plug-in .light { animation-name: plug-light; }
+  .plug-in .mirror { animation-name: plug-mirror; transform-origin: 53px 42.5px; }
+}
+@keyframes plug-phone {
+  0%, 10%, 100% { transform: translateY(-9px); }
+  22%, 90% { transform: none; }
+}
+@keyframes plug-light {
+  0%, 24% { stroke-dashoffset: 16; opacity: 0; }
+  26% { opacity: 1; }
+  40% { opacity: 1; }
+  43%, 100% { stroke-dashoffset: -100; opacity: 0; }
+}
+@keyframes plug-mirror {
+  0%, 40%, 92%, 100% { opacity: 0; transform: scale(0.9); }
+  48%, 86% { opacity: 1; transform: none; }
+}
 .sheet-foot {
   flex: none;
   height: 64px;
