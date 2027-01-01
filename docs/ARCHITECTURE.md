@@ -369,7 +369,9 @@ using the system's own web view, and lets its JavaScript call Rust functions.
   [global-shortcut](https://v2.tauri.app/plugin/global-shortcut/) plugin, which
   registers one key combination with macOS and needs no permission.
 - `src/quit.rs`: finishes a running recording before the app ends, whichever
-  way it's told to: Command+Q, the Dock, or logging out.
+  way it's told to: Command+Q, the Dock, or logging out. Where macOS lets it
+  wait (Command+Q, the menu bar, closing the window), it sends the window a
+  `quit` event first, and `onQuit` in `app.js` asks "Stop and quit?".
 - `remote/`: the page the phone gets. `screenFor` in `remote.js` says what each
   state shows, `draw` puts it on the page.
 - `tauri.conf.json`: window size, app name, bundle settings.
@@ -701,7 +703,7 @@ on the roadmap.
 | CLI end-to-end | Runs the real `tinybooth` binary with `TINYBOOTH_FAKE=1` | `crates/cli/tests/cli.rs` |
 | App commands | Start/stop round trip, selecting devices, previews as `data:` URLs, error messages | `app/src/commands.rs` |
 | Menu bar and shortcut | Held keys and double presses, the time, what each state shows, start/stop/failure | `app/src/menubar.rs` |
-| Quitting | Files and `session.json` are finished first, also if asked several times, and a device that hangs can't block it | `app/src/quit.rs` |
+| Quitting | It asks only while recording; files and `session.json` are finished first, also if asked several times, and a device that hangs can't block it | `app/src/quit.rs` |
 | Real hardware | `#[ignore]` tests listing real cameras/mics | `cargo test -- --ignored` |
 | UI visuals | Browser preview with a mock bridge | `tools/preview-ui.sh` |
 

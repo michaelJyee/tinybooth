@@ -244,7 +244,7 @@ fn add_item(
         .on_menu_event(move |app, event| match event.id().as_ref() {
             RECORD => on_record(),
             OPEN => show_window(app),
-            // Asks to exit, and `main.rs` finishes a running recording first.
+            // Asks to exit: while recording, the window asks first.
             // (Tauri's ready-made Quit item would end the app on the spot.)
             QUIT => app.exit(0),
             _ => {}

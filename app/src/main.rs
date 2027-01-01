@@ -20,6 +20,7 @@ use tinybooth_core::{DeviceKind, FrameSize, Permission, ProfileStore, Status, St
 
 use crate::commands::{CmdResult, DeviceView, ProfilesView, ReportView};
 use crate::menubar::ShortcutView;
+use crate::quit::Next;
 use crate::recorder::{Notify, Recorder};
 use crate::remote::{Remote, RemoteView};
 
@@ -354,14 +355,34 @@ fn show_window(app: &tauri::AppHandle) {
     }
 }
 
-/// If a recording is running when the user quits, finish the files first.
+/// Finish the running recording, then quit.
 fn stop_then_exit(app: &tauri::AppHandle) {
-    let studio = app.state::<SharedStudio>().inner().clone();
+    let recorder = app.state::<Arc<Recorder>>().inner().clone();
     let app = app.clone();
     std::thread::spawn(move || {
-        let _ = studio.stop();
+        quit::stop(&recorder);
         app.exit(0);
     });
+}
+
+/// The user wants to quit. True if that can happen right now; otherwise it's
+/// being taken care of.
+fn may_quit(app: &tauri::AppHandle) -> bool {
+    match quit::next(app.state::<Arc<Recorder>>().inner()) {
+        Next::Quit => return true,
+        Next::Wait => stop_then_exit(app),
+        Next::Ask => {
+            show_window(app);
+            let _ = app.emit("quit", ()); // `onQuit` in app.js
+        }
+    }
+    false
+}
+
+/// "Stop and quit", the answer to that question.
+#[tauri::command]
+fn stop_and_quit(app: tauri::AppHandle) {
+    stop_then_exit(&app);
 }
 
 fn main() {
@@ -408,6 +429,7 @@ fn main() {
             list_devices,
             start_recording,
             stop_recording,
+            stop_and_quit,
             set_remote,
             remote_state,
             shortcut,
@@ -439,9 +461,8 @@ fn main() {
         ])
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
-                if window.state::<SharedStudio>().is_recording() {
+                if !may_quit(window.app_handle()) {
                     api.prevent_close();
-                    stop_then_exit(window.app_handle());
                 }
             }
         })
@@ -450,9 +471,10 @@ fn main() {
 
     // See `quit.rs` for the two ways out.
     app.run(|app, event| match event {
-        RunEvent::ExitRequested { api, .. } if app.state::<SharedStudio>().is_recording() => {
-            api.prevent_exit();
-            stop_then_exit(app);
+        RunEvent::ExitRequested { api, .. } => {
+            if !may_quit(app) {
+                api.prevent_exit();
+            }
         }
         RunEvent::Exit if !quit::finish(&app.state::<SharedStudio>(), quit::PATIENCE) => {
             eprintln!("gave up waiting for the recording to finish");

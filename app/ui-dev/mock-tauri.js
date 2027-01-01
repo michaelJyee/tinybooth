@@ -436,6 +436,7 @@
       session = null;
       return report;
     },
+    stop_and_quit: () => { window.mockQuits = (window.mockQuits || 0) + 1; }, // for the tests
     reveal: () => null,
     delete_take: () => null,
   };

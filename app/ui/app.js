@@ -425,11 +425,14 @@ function switchTo(name) {
 
 // ------------------------------------------------------------------ dialog --
 
+let cancelAsk = null; // closes the dialog, if it's open
+
 /**
  * Show the small dialog. Resolves to the typed text (trimmed), `true` for a
  * confirmation without a text field, or `null` if cancelled.
  */
-function ask({ title, text = "", value = "", placeholder = "", ok = "OK", danger = false, input = true }) {
+function ask({ title, text = "", value = "", placeholder = "", ok = "OK", cancel = "Cancel", danger = false, input = true }) {
+  cancelAsk?.(); // there's only one dialog
   return new Promise((resolve) => {
     const dialog = $("dialog");
     const field = $("dialog-input");
@@ -441,6 +444,7 @@ function ask({ title, text = "", value = "", placeholder = "", ok = "OK", danger
     field.placeholder = placeholder;
     $("dialog-ok").textContent = ok;
     $("dialog-ok").classList.toggle("danger", danger);
+    $("dialog-cancel").textContent = cancel;
     dialog.hidden = false;
     // For destructive questions, start on Cancel so Enter can't destroy anything by accident.
     (input ? field : danger ? $("dialog-cancel") : $("dialog-ok")).focus();
@@ -448,6 +452,7 @@ function ask({ title, text = "", value = "", placeholder = "", ok = "OK", danger
 
     const finish = (result) => {
       dialog.hidden = true;
+      cancelAsk = null;
       $("dialog-form").removeEventListener("submit", onSubmit);
       $("dialog-cancel").removeEventListener("click", onCancel);
       dialog.removeEventListener("keydown", onKey);
@@ -461,6 +466,7 @@ function ask({ title, text = "", value = "", placeholder = "", ok = "OK", danger
       else field.focus();
     };
     const onCancel = () => finish(null);
+    cancelAsk = onCancel;
     const onKey = (e) => {
       if (e.key !== "Escape") return;
       e.stopPropagation(); // only this dialog, not a window under it
@@ -1722,6 +1728,7 @@ function recordingBegan() {
 
 /// With the take's report, or what went wrong.
 function recordingEnded(report, error) {
+  if (askingToQuit) cancelAsk?.(); // stopped elsewhere: nothing to ask anymore
   state.recording = false;
   state.recordingDir = null;
   stopTimer();
@@ -1731,6 +1738,32 @@ function recordingEnded(report, error) {
   state.takes = {};
   render(); // back to the list of inputs
   resetMeters();
+}
+
+let askingToQuit = false;
+
+/// The user wants to quit (Command+Q, the menu bar, or closing the window) in
+/// the middle of a recording. Rust leaves it to this question.
+async function onQuit() {
+  if (askingToQuit) return; // pressed again: the question is already there
+  askingToQuit = true;
+  const yes = await ask({
+    title: "Stop and quit?",
+    text: "Tinybooth is still recording. Your files will be saved before it quits.",
+    ok: "Stop and quit",
+    cancel: "Keep recording",
+    danger: true,
+    input: false,
+  });
+  askingToQuit = false;
+  if (!yes) return;
+  state.busy = true; // finishing the files can take a moment
+  updateDock();
+  invoke("stop_and_quit").catch((e) => {
+    state.busy = false;
+    updateDock();
+    showError(e);
+  });
 }
 
 /// How much recording time fits on the disk: a quiet line by the button, or a
@@ -2187,6 +2220,7 @@ async function init() {
   $("remote-off").addEventListener("click", turnOffRemote);
   $("remote-copy").addEventListener("click", copyRemoteUrl);
   tauri.event?.listen("remote", (e) => onRemote(e.payload));
+  tauri.event?.listen("quit", onQuit);
   showShortcut().catch(() => {}); // only a tooltip
   if (!/Mac/.test(navigator.platform)) $("reveal").textContent = "Show folder";
 

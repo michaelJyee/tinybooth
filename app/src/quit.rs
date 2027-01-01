@@ -3,8 +3,9 @@
 //! There are two ways out of the app, and both finish a running recording:
 //!
 //! * **Asking** ([`RunEvent::ExitRequested`](tauri::RunEvent), or closing the
-//!   window): the exit is put off until the files are finished, and the window
-//!   keeps working meanwhile. [`menu`] makes Command+Q go this way.
+//!   window): the window asks "Stop and quit?" first, as it's easily done by
+//!   accident ([`next`]). Then the files are finished ([`stop`]), and the
+//!   window keeps working meanwhile. [`menu`] makes Command+Q go this way.
 //! * **Being told** ([`RunEvent::Exit`](tauri::RunEvent)): Quit in the Dock,
 //!   logging out or shutting down. macOS ends the app as soon as it has handled
 //!   this event, so [`finish`] makes it wait.
@@ -15,6 +16,8 @@ use std::time::Duration;
 use tauri::menu::{Menu, MenuEvent};
 use tauri::{AppHandle, Wry};
 use tinybooth_core::Studio;
+
+use crate::recorder::{Phase, Recorder};
 
 /// How long the app may take to finish its files once it's told to end. A
 /// camera that doesn't answer is given up after 20 seconds.
@@ -49,6 +52,37 @@ pub fn on_menu_event(app: &AppHandle, event: MenuEvent) {
     }
 }
 
+/// What to do when the user wants to quit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Next {
+    /// Nothing is being recorded.
+    Quit,
+    /// The recording is already being finished: quit after that.
+    Wait,
+    /// Ask whether to stop the recording.
+    Ask,
+}
+
+pub fn next(recorder: &Recorder) -> Next {
+    if !recorder.studio().is_recording() {
+        Next::Quit
+    } else if recorder.now().phase == Phase::Finishing {
+        Next::Wait
+    } else {
+        Next::Ask
+    }
+}
+
+/// Stop the running recording. Returns once its files are finished, also if
+/// someone else is already stopping it.
+pub fn stop(recorder: &Arc<Recorder>) {
+    let _ = match recorder.claim_stop(None) {
+        Ok(claim) => claim.run().map(drop),
+        // Waits for whoever is at it.
+        Err(_) => recorder.studio().stop().map(drop).map_err(|e| e.to_string()),
+    };
+}
+
 /// Finish the files of a running recording, if there is one. Waits for that,
 /// but no longer than `patience`. True if nothing is left to finish.
 pub fn finish(studio: &Arc<Studio>, patience: Duration) -> bool {
@@ -75,7 +109,6 @@ fn within(patience: Duration, job: impl FnOnce() + Send + 'static) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::recorder::Recorder;
     use crate::recorder::tests::recorder;
     use std::path::PathBuf;
     use tinybooth_core::SessionManifest;
@@ -97,6 +130,39 @@ mod tests {
             assert!(track.error.is_none() && track.start_offset_ms.is_some());
             assert!(take.join(&track.file).is_file(), "{}", track.file);
         }
+    }
+
+    #[test]
+    fn asks_only_while_recording() {
+        let (_dir, r) = recorder(&["fake-cam-0", "fake-mic-0"]);
+        assert_eq!(next(&r), Next::Quit);
+        let take = start(&r);
+        assert_eq!(next(&r), Next::Ask);
+        assert_eq!(next(&r), Next::Ask, "asking changes nothing");
+        assert!(r.studio().is_recording());
+
+        // Stop was already pressed: no question, but the files come first.
+        let claim = r.claim_stop(None).unwrap();
+        assert_eq!(next(&r), Next::Wait);
+        claim.run().unwrap();
+        assert_eq!(next(&r), Next::Quit);
+        assert!(SessionManifest::read(&take).is_ok());
+    }
+
+    #[test]
+    fn stop_and_quit_finishes_the_files_whoever_else_is_stopping() {
+        let (_dir, r) = recorder(&["fake-cam-0", "fake-mic-0"]);
+        let take = start(&r);
+        std::thread::scope(|s| {
+            for _ in 0..4 {
+                s.spawn(|| {
+                    stop(&r);
+                    assert!(SessionManifest::read(&take).is_ok());
+                    assert_eq!(next(&r), Next::Quit, "it doesn't ask again");
+                });
+            }
+        });
+        stop(&r); // nothing left to stop: fine too
     }
 
     #[test]

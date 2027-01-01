@@ -44,6 +44,84 @@ test("records a take", async ({ page }) => {
   await expect(record).toBeEnabled();
 });
 
+test.describe("quitting while recording", () => {
+  const quit = (page) => page.evaluate(() => window.mockEmit("quit"));
+  const quits = (page) => page.evaluate(() => window.mockQuits || 0);
+
+  test.beforeEach(async ({ page }) => {
+    await open(page);
+    await page.locator("#record").click();
+    await expect(page.locator("#record")).toHaveText("Stop");
+    await quit(page);
+    await expect(page.locator("#dialog-title")).toHaveText("Stop and quit?");
+  });
+
+  test("Enter, Space and Escape all keep recording", async ({ page }) => {
+    await expect(page.locator("#dialog-cancel")).toHaveText("Keep recording");
+    for (const key of ["Enter", "Space", "Escape"]) {
+      await expect(page.locator("#dialog-cancel")).toBeFocused();
+      await page.keyboard.press(key);
+      await expect(page.locator("#dialog")).toBeHidden();
+      await expect(page.locator("#record")).toHaveText("Stop");
+      await quit(page); // it asks again every time
+      await expect(page.locator("#dialog")).toBeVisible();
+    }
+    expect(await quits(page)).toBe(0);
+  });
+
+  test("quits after confirming, once", async ({ page }) => {
+    await quit(page); // holding Command+Q doesn't answer the question
+    await quit(page);
+    expect(await quits(page)).toBe(0);
+    await page.locator("#dialog-ok").click();
+    await expect(page.locator("#dialog")).toBeHidden();
+    await expect(page.locator("#record")).toBeDisabled();
+    await expect.poll(() => quits(page)).toBe(1);
+  });
+
+  test("the question goes away if the recording is stopped elsewhere", async ({ page }) => {
+    const report = await invoke(page, "stop_recording");
+    await fromPhone(page, { kind: "finishing" });
+    await fromPhone(page, { kind: "saved", report });
+    await expect(page.locator("#dialog")).toBeHidden();
+    await expect(page.locator("#result-title")).toHaveText("Recording saved");
+    expect(await quits(page)).toBe(0);
+    // Other questions have their usual buttons.
+    await page.locator("#delete-take").click();
+    await expect(page.locator("#dialog-cancel")).toHaveText("Cancel");
+  });
+});
+
+test("the quit question replaces a name being typed", async ({ page }) => {
+  await open(page);
+  await page.locator("#profile-button").click();
+  await page.getByText("New profile").click();
+  await page.locator("#dialog-input").fill("Half a na");
+  // Meanwhile, someone starts recording with the phone.
+  await invoke(page, "start_recording");
+  await fromPhone(page, { kind: "starting" });
+  await fromPhone(page, { kind: "recording" });
+  await page.evaluate(() => window.mockEmit("quit"));
+  await expect(page.locator("#dialog-title")).toHaveText("Stop and quit?");
+  await expect(page.locator("#dialog-input")).toBeHidden();
+  await page.locator("#dialog-ok").click();
+  await expect.poll(() => page.evaluate(() => window.mockQuits)).toBe(1);
+  await expect(page.locator("#profile-name")).toHaveText("Default"); // not "Half a na"
+});
+
+test("the quit question is on top of the phone remote's sheet", async ({ page }) => {
+  await open(page);
+  await page.locator("#record").click();
+  await expect(page.locator("#record")).toHaveText("Stop");
+  await page.locator("#remote-button").click();
+  await expect(page.locator("#remote")).toBeVisible();
+  await page.evaluate(() => window.mockEmit("quit"));
+  await page.locator("#dialog-cancel").click(); // fails if something covers it
+  await expect(page.locator("#dialog")).toBeHidden();
+  await expect(page.locator("#remote")).toBeVisible();
+  await expect(page.locator("#record")).toHaveText("Stop");
+});
+
 test("the record button mentions the shortcut for other apps", async ({ page }) => {
   await open(page);
   await expect(page.locator("#record")).toHaveAttribute("title", /space bar, or ⌃⌥⌘R from any app/);
