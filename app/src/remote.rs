@@ -398,9 +398,11 @@ fn qr(text: &str) -> Option<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::recorder::tests::recorder;
+    use crate::recorder::tests::recorder_with;
     use std::io::{Read, Write};
     use std::net::TcpStream;
+    use tinybooth_core::SoundWarning;
+    use tinybooth_core::fake::FakeBackend;
 
     struct Phone {
         _dir: tempfile::TempDir,
@@ -411,7 +413,11 @@ mod tests {
     }
 
     fn phone(inputs: &[&str]) -> Phone {
-        let (dir, recorder) = recorder(inputs);
+        phone_with(FakeBackend::demo(), inputs)
+    }
+
+    fn phone_with(backend: FakeBackend, inputs: &[&str]) -> Phone {
+        let (dir, recorder) = recorder_with(backend, inputs);
         let events = Arc::new(Mutex::new(Vec::new()));
         let log = events.clone();
         let notify = move |event| {
@@ -519,6 +525,25 @@ mod tests {
         assert_eq!(fields(&real), fields(&pretend));
         assert_eq!(fields(&real["inputs"][0]), fields(&pretend["inputs"][0]));
         assert_eq!(fields(&real["last"]), fields(&pretend["last"]));
+    }
+
+    #[test]
+    fn passes_on_warnings_about_the_sound_and_the_disk() {
+        let backend = FakeBackend::demo()
+            .with_sound("fake-mic-0", SoundWarning::NoSound)
+            .with_sound("fake-mic-1", SoundWarning::TooLoud)
+            .with_free_space(100_000_000);
+        let p = phone_with(backend, &["fake-cam-0", "fake-mic-0", "fake-mic-1"]);
+        p.press("start", 0);
+        let status = p.wait_for("recording");
+        let inputs = status["inputs"].as_array().unwrap();
+        let problems: Vec<_> = inputs.iter().map(|i| i["problem"].as_str()).collect();
+        assert_eq!(problems, [None, Some("no sound"), Some("too loud")]);
+        assert_eq!(status["disk"]["level"], "critical");
+        // Neither ends the recording, or counts as lost data.
+        p.press("stop", 1);
+        let last = &p.wait_for("idle")["last"];
+        assert_eq!((&last["files"], &last["lossy"]), (&3.into(), &false.into()));
     }
 
     #[test]

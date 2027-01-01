@@ -110,6 +110,23 @@ fn records_three_cameras_and_three_mics_into_separate_files() {
 }
 
 #[test]
+fn says_what_fits_on_the_disk_and_a_silent_mic_is_no_lost_data() {
+    let root = tempfile::tempdir().unwrap();
+    tinybooth()
+        // In fake mode, mic1 is silent.
+        .args(["record", "cam:0", "mic:1", "-d", "0.3", "-o"])
+        .arg(root.path())
+        .assert()
+        .success()
+        .stdout(predicate::str::is_match(r"Disk space: (about|over) \d+(\.5)? h left").unwrap());
+    let manifest = SessionManifest::read(&root.path().join("recording_1")).unwrap();
+    assert_eq!(manifest.tracks.len(), 2);
+    for track in &manifest.tracks {
+        assert_eq!((track.dropouts, track.lost_ms), (0, 0.0), "{}", track.file);
+    }
+}
+
+#[test]
 fn unknown_source_fails_with_a_hint() {
     let root = tempfile::tempdir().unwrap();
     tinybooth()

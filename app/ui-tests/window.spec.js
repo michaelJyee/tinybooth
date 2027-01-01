@@ -344,8 +344,14 @@ test("shows how to plug in a phone, until one is", async ({ page }) => {
   await expect(page.locator("#sheet-body h3")).toHaveText(["Displays", "iPhone and iPad", "Applications"]);
 
   // Picking something draws the list anew; the drawing carries on.
-  const progress = () => page.locator(".plug-in .phone").evaluate((e) => e.getAnimations()[0].currentTime
-    - e.getAnimations()[0].effect.getTiming().delay);
+  // (Right after that, the browser may not have started its animation yet.)
+  const progress = async () => {
+    const first = await page.waitForFunction(() => {
+      const animation = document.querySelector(".plug-in .phone")?.getAnimations()[0];
+      return animation && { at: animation.currentTime - animation.effect.getTiming().delay };
+    });
+    return (await first.jsonValue()).at;
+  };
   await expect.poll(progress).toBeGreaterThan(300);
   const before = await progress();
   await page.locator('[data-pick="fake-screen-0"]').click();

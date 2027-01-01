@@ -739,6 +739,27 @@ mod tests {
     }
 
     #[test]
+    fn a_mic_that_lost_data_stays_in_sync_with_one_that_did_not() {
+        let (mut steady, mut shaky) = (TestMic::new(1), TestMic::new(2));
+        steady.start();
+        shaky.start();
+        for n in 0..1000 {
+            steady.buffer();
+            if n % 97 == 50 {
+                shaky.lose(ms(10)); // this buffer never arrives
+            } else {
+                shaky.buffer();
+            }
+        }
+        steady.stop().unwrap();
+        shaky.stop().unwrap();
+        let frames = |mic: &TestMic| mic.file().iter().map(|r| r.1).sum::<usize>();
+        assert!(shaky.input.shared.health.losses().0 >= 10);
+        assert_eq!(frames(&steady), 480_000);
+        assert_eq!(frames(&shaky), 480_000);
+    }
+
+    #[test]
     fn without_gaps_nothing_is_added() {
         for channels in [1, 2] {
             let mut mic = TestMic::new(channels);

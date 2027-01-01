@@ -147,7 +147,7 @@ Recording a tutorial? You don't have to switch to Tinybooth to start and stop:
 Tinybooth has to be open, but its window can be behind others or minimized. It
 stays there unless something goes wrong, such as an input that isn't connected:
 then it comes to the front to tell you. Closing the window quits Tinybooth, as
-always, and a running recording is finished first.
+always. However you quit, a running recording is finished first.
 
 The shortcut needs no extra permission. If another app already has it, the
 menu says so, and everything else works as usual. On a crowded menu bar, macOS

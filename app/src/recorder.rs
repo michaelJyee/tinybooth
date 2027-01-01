@@ -253,7 +253,7 @@ pub(crate) mod tests {
         recorder_with(FakeBackend::demo(), inputs)
     }
 
-    fn recorder_with(backend: FakeBackend, inputs: &[&str]) -> (tempfile::TempDir, Arc<Recorder>) {
+    pub(crate) fn recorder_with(backend: FakeBackend, inputs: &[&str]) -> (tempfile::TempDir, Arc<Recorder>) {
         let dir = tempfile::tempdir().unwrap();
         let studio = Studio::new(Box::new(backend));
         let store = ProfileStore::new(dir.path().join("profiles"));
@@ -264,6 +264,12 @@ pub(crate) mod tests {
         }
         let recorder = Recorder::new(Arc::new(studio), Arc::new(Mutex::new(store)));
         (dir, Arc::new(recorder))
+    }
+
+    impl Recorder {
+        pub(crate) fn studio_handle(&self) -> Arc<Studio> {
+            self.studio.clone()
+        }
     }
 
     #[test]

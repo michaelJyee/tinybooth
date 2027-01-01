@@ -6,6 +6,7 @@
 
 mod commands;
 mod menubar;
+mod quit;
 mod recorder;
 mod remote;
 
@@ -387,6 +388,8 @@ fn main() {
             show_window(app)
         }))
         .plugin(tauri_plugin_dialog::init())
+        .menu(quit::menu)
+        .on_menu_event(quit::on_menu_event)
         .manage(studio)
         .manage(profiles)
         .manage(recorder.clone())
@@ -445,12 +448,15 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("failed to start Tinybooth");
 
-    app.run(|app, event| {
-        if let RunEvent::ExitRequested { api, .. } = event {
-            if app.state::<SharedStudio>().is_recording() {
-                api.prevent_exit();
-                stop_then_exit(app);
-            }
+    // See `quit.rs` for the two ways out.
+    app.run(|app, event| match event {
+        RunEvent::ExitRequested { api, .. } if app.state::<SharedStudio>().is_recording() => {
+            api.prevent_exit();
+            stop_then_exit(app);
         }
+        RunEvent::Exit if !quit::finish(&app.state::<SharedStudio>(), quit::PATIENCE) => {
+            eprintln!("gave up waiting for the recording to finish");
+        }
+        _ => {}
     });
 }

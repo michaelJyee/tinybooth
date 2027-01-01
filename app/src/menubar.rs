@@ -309,8 +309,10 @@ fn icon(red: bool) -> Image<'static> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::recorder::tests::recorder;
+    use crate::recorder::tests::{recorder, recorder_with};
     use tauri_plugin_global_shortcut::Shortcut;
+    use tinybooth_core::SessionManifest;
+    use tinybooth_core::fake::FakeBackend;
 
     fn at(start: Instant, ms: u64) -> Instant {
         start + Duration::from_millis(ms)
@@ -440,6 +442,28 @@ mod tests {
         let (notify, heard) = listener();
         toggle(&r, &notify);
         wait_to_hear(&heard, &[false, true]);
+    }
+
+    #[test]
+    fn a_full_disk_is_trouble_and_says_so() {
+        let (dir, r) = recorder_with(FakeBackend::demo().with_free_space(0), &["fake-mic-0"]);
+        let (notify, heard) = listener();
+        toggle(&r, &notify);
+        wait_to_hear(&heard, &[false, true]);
+        let error = r.now().last.unwrap().error.unwrap();
+        assert!(error.contains("disk is full"), "{error}");
+        assert!(!dir.path().join("out").exists(), "no empty folder left behind");
+    }
+
+    #[test]
+    fn stops_a_take_that_the_window_started() {
+        let (_dir, r) = recorder(&["fake-cam-0", "fake-mic-0"]);
+        let take = r.claim_start(None).unwrap().run().unwrap();
+        let (notify, heard) = listener();
+        toggle(&r, &notify);
+        wait_to_hear(&heard, &[false, false]); // finishing, saved
+        let manifest = SessionManifest::read(take.as_ref()).unwrap();
+        assert_eq!(manifest.tracks.len(), 2);
     }
 
     #[test]
